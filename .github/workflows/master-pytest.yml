@@ -36,7 +36,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "macos-latest", "windows-latest"]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13"]
         include:
           # Test connector v4 on Python 3.11+ (lock defaults to v5 there)
           - os: ubuntu-latest
@@ -84,7 +84,7 @@ jobs:
           - ${{ vars.SCHEMACHANGE_LINUX_RUNNER || 'ubuntu-latest' }}
           - ${{ vars.SCHEMACHANGE_MACOS_RUNNER || 'macos-latest' }}
           - ${{ vars.SCHEMACHANGE_WINDOWS_RUNNER || 'windows-latest' }}
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13"]
     runs-on: ${{ matrix.os }}
     env:
       SNOWFLAKE_ACCOUNT: ${{ secrets.SCHEMACHANGE_SNOWFLAKE_ACCOUNT }}

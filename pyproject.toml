@@ -7,7 +7,7 @@ name = "schemachange"
 version = "4.4.0"
 description = "A Database Change Management tool for Snowflake"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = {text = "Apache-2.0"}
 authors = [
     {name = "Jeremiah Hansen (sfc-gh-jhansen)"},
@@ -19,7 +19,6 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -27,7 +26,7 @@ classifiers = [
 dependencies = [
     "jinja2~=3.0",
     "pyyaml~=6.0",
-    "snowflake-connector-python>=4.7.5,<6.0",
+    "snowflake-connector-python>=4.8.1,<6.0",
     "structlog>=24.1.0,<26.0",
     "colorama; platform_system == 'Windows'",
 ]
@@ -62,7 +61,7 @@ include = [
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = [
@@ -86,4 +85,4 @@ python_functions = ["test_*"]
 
 [tool.black]
 line-length = 120
-target-version = ["py310", "py311", "py312", "py313"]
+target-version = ["py311", "py312", "py313"]

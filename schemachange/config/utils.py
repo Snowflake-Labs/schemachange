@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import re
-import sys
+import tomllib
 import warnings
 from pathlib import Path
 from typing import Any
@@ -13,15 +13,6 @@ import jinja2
 import jinja2.ext
 import structlog
 import yaml
-
-# Python 3.11+ has tomllib built-in, older versions need tomli
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    try:
-        import tomli as tomllib
-    except ImportError:
-        tomllib = None  # type: ignore
 
 from schemachange.config.ChecksumChangedAction import ChecksumChangedAction
 from schemachange.JinjaEnvVar import JinjaEnvVar
@@ -812,13 +803,6 @@ def get_connections_toml_parameters(
             path=str(connections_file_path),
             connection_name=connection_name,
         )
-
-    if tomllib is None:
-        logger.warning(
-            "tomli/tomllib not available - cannot read parameters from connections.toml. "
-            "Install tomli for Python < 3.11"
-        )
-        return {}, {}
 
     try:
         connections_file_path = Path(connections_file_path)
