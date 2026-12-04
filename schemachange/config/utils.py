@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import re
-import sys
+import tomllib
 import warnings
 from pathlib import Path
 from typing import Any
@@ -14,15 +14,7 @@ import jinja2.ext
 import structlog
 import yaml
 
-# Python 3.11+ has tomllib built-in, older versions need tomli
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    try:
-        import tomli as tomllib
-    except ImportError:
-        tomllib = None  # type: ignore
-
+from schemachange.config.ChecksumChangedAction import ChecksumChangedAction
 from schemachange.JinjaEnvVar import JinjaEnvVar
 
 logger = structlog.getLogger(__name__)
@@ -378,6 +370,7 @@ def _parse_yaml_v2(raw_config: dict) -> dict[str, Any]:
         # Check for sensitive parameters in YAML (security warning)
         sensitive_params = {
             "password": "SNOWFLAKE_PASSWORD environment variable or connections.toml",
+            "private-key": "SNOWFLAKE_PRIVATE_KEY environment variable or private-key-file",
             "private-key-passphrase": "SNOWFLAKE_PRIVATE_KEY_PASSPHRASE environment variable or connections.toml (deprecated: use SNOWFLAKE_PRIVATE_KEY_FILE_PWD)",
             "private-key-file-pwd": "SNOWFLAKE_PRIVATE_KEY_FILE_PWD environment variable or connections.toml",
             "token": "token-file-path with SNOWFLAKE_TOKEN_FILE_PATH or connections.toml",
@@ -812,13 +805,6 @@ def get_connections_toml_parameters(
             connection_name=connection_name,
         )
 
-    if tomllib is None:
-        logger.warning(
-            "tomli/tomllib not available - cannot read parameters from connections.toml. "
-            "Install tomli for Python < 3.11"
-        )
-        return {}, {}
-
     try:
         connections_file_path = Path(connections_file_path)
 
@@ -1002,6 +988,18 @@ def get_schemachange_config_from_env() -> dict:
                 f"Invalid log level in SCHEMACHANGE_LOG_LEVEL: {log_level_value}. "
                 f"Valid values are: DEBUG, INFO, WARNING, ERROR, CRITICAL"
             )
+
+    # Checksum changed action parameter (string to enum conversion)
+    checksum_action_value = os.getenv("SCHEMACHANGE_CHECKSUM_CHANGED_ACTION")
+    if checksum_action_value is not None:
+        checksum_action_upper = checksum_action_value.upper()
+        try:
+            env_config["checksum_changed_action"] = ChecksumChangedAction[checksum_action_upper]
+        except KeyError:
+            raise ValueError(
+                f"Invalid value in SCHEMACHANGE_CHECKSUM_CHANGED_ACTION: {checksum_action_value}. "
+                f"Valid values are: IGNORE, ERROR, EXECUTE"
+            ) from None
 
     return env_config
 

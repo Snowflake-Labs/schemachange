@@ -122,6 +122,7 @@ snow sql -q "SELECT * FROM metadata.schemachange.change_history ORDER BY install
     1. [Using Variables in Scripts](#using-variables-in-scripts)
         1. [Secrets filtering](#secrets-filtering)
     1. [Jinja templating engine](#jinja-templating-engine)
+        1. [Escaping Jinja syntax](#escaping-jinja-syntax)
     1. [Gotchas](#gotchas)
 1. [Change History Table](#change-history-table)
 1. [Authentication](#authentication)
@@ -140,6 +141,7 @@ snow sql -q "SELECT * FROM metadata.schemachange.change_history ORDER BY install
     1. [Required Snowflake Privileges](#required-snowflake-privileges)
 1. [Deployment Scenarios](#deployment-scenarios)
     1. [Out Of Order](#out-of-order)
+    2. [Changed Versioned Scripts](#changed-versioned-scripts)
 1. [Upgrading to 4.1.0](#upgrading-to-410)
 1. [Commands](#commands)
     1. [deploy](#deploy)
@@ -406,6 +408,30 @@ The Jinja auto-escaping feature is disabled in schemachange, this feature in Jin
 output language is HTML/XML. So if you are using schemachange with untrusted inputs you will need to handle this within
 your change scripts.
 
+#### Escaping Jinja syntax
+
+schemachange renders every script with Jinja, so any `{{ }}`, `{% %}` or `{# #}` in a script is treated as Jinja
+syntax. If a script needs those characters passed through to Snowflake as-is (for example, a JavaScript UDF or a
+string literal that contains `{{`), wrap that part in Jinja's built-in
+[`{% raw %}...{% endraw %}`](https://jinja.palletsprojects.com/en/stable/templates/#escaping) block.
+
+You can wrap just the literal portion and keep using variables in the rest of the script:
+
+```sql
+CREATE OR REPLACE FUNCTION {{ env }}.my_func()
+RETURNS STRING
+LANGUAGE JAVASCRIPT
+AS $$
+{% raw %}
+  return `{"time": "{{EVENT_TIME}}"}`;
+{% endraw %}
+$$;
+```
+
+Here `{{ env }}` is replaced by schemachange, while `{{EVENT_TIME}}` reaches Snowflake unchanged.
+
+To skip Jinja for a whole script, put `{% raw %}` on the first line and `{% endraw %}` on the last line.
+
 ### Common Pitfalls
 
 Within change scripts, be aware of:
@@ -609,6 +635,35 @@ For better alignment with the Snowflake Python Connector, schemachange now suppo
 **Note:** Passphrases are **not** supported via CLI for security reasons (they would be visible in process lists and shell history).
 
 The old parameter names continue to work but show deprecation warnings. Please migrate to the new names to match the Snowflake Python Connector's parameter naming convention.
+
+#### Private Key Content from an Environment Variable
+
+If your CI/CD system stores the private key as a secret value and you'd rather not write it to a file, set
+`SNOWFLAKE_PRIVATE_KEY` to the key content instead of using `SNOWFLAKE_PRIVATE_KEY_FILE`. schemachange passes it to the
+Snowflake Python Connector's `private_key` parameter.
+
+The connector expects an **unencrypted** key as **base64-encoded DER** text (not PEM). Convert an existing key with:
+
+```bash
+openssl pkcs8 -topk8 -in rsa_key.p8 -outform DER -nocrypt | base64 | tr -d '\n'
+```
+
+If your private key file is encrypted, `openssl` prompts for its passphrase. Encrypted keys and
+`SNOWFLAKE_PRIVATE_KEY_FILE_PWD` aren't supported with `SNOWFLAKE_PRIVATE_KEY`; keep using a key file for those.
+
+```yaml
+# GitHub Actions example
+- name: Deploy
+  env:
+    SNOWFLAKE_ACCOUNT: myaccount
+    SNOWFLAKE_USER: deploy_user
+    SNOWFLAKE_AUTHENTICATOR: snowflake_jwt
+    SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY_DER_B64 }}
+  run: schemachange deploy
+```
+
+schemachange redacts the key content from its log output, including at `DEBUG` level. Set either
+`SNOWFLAKE_PRIVATE_KEY_FILE` or `SNOWFLAKE_PRIVATE_KEY`, not both.
 
 ## Configuration
 
@@ -838,6 +893,9 @@ schemachange:
   # Allow out-of-order versioned script execution for parallel development (default: false)
   out-of-order: false
 
+  # Action when an applied versioned script's checksum changes: IGNORE, ERROR, or EXECUTE
+  checksum-changed-action: IGNORE
+
 snowflake:
   # Snowflake connection parameters (these can also come from connections.toml or environment variables)
   account: 'myaccount.us-east-1.aws'
@@ -910,6 +968,9 @@ query-tag: 'QUERY_TAG'
 
 # Allow out-of-order versioned script execution for parallel development (the default is False)
 out-of-order: false
+
+# Action when an applied versioned script's checksum changes (default: IGNORE)
+checksum-changed-action: IGNORE
 ```
 
 **Note:** If `config-version` is not specified, schemachange assumes version 1 for backward compatibility.
@@ -1032,6 +1093,7 @@ These environment variables configure schemachange-specific behavior:
 | `SCHEMACHANGE_AUTOCOMMIT` | Enable autocommit for DML commands | `true` or `false` | boolean |
 | `SCHEMACHANGE_DRY_RUN` | Run in dry run mode | `true` or `false` | boolean |
 | `SCHEMACHANGE_OUT_OF_ORDER` | Allow out-of-order versioned script execution | `true` or `false` | boolean |
+| `SCHEMACHANGE_CHECKSUM_CHANGED_ACTION` | Action when an applied versioned script's checksum changes | `IGNORE`, `ERROR`, or `EXECUTE` (default: `IGNORE`) | string |
 | `SCHEMACHANGE_QUERY_TAG` | String to include in QUERY_TAG for SQL statements | `my-project` | string |
 | `SCHEMACHANGE_LOG_LEVEL` | Logging level | `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL` | string |
 | `SCHEMACHANGE_CONNECTIONS_FILE_PATH` | Path to connections.toml file (controls where schemachange looks for connection config) | `~/.snowflake/connections.toml` | string |
@@ -1073,6 +1135,7 @@ These Snowflake-specific environment variables are explicitly handled by schemac
 |---------------------|-------------|---------|
 | `SNOWFLAKE_AUTHENTICATOR` | Authentication method | `snowflake`, `oauth`, `externalbrowser`, `snowflake_jwt`, or `https://<okta_account>.okta.com` |
 | `SNOWFLAKE_PRIVATE_KEY_FILE` | Path to private key file for JWT authentication | `~/.ssh/snowflake_key.p8` |
+| `SNOWFLAKE_PRIVATE_KEY` | Unencrypted private key content (base64-encoded DER) for JWT authentication, instead of a key file. See [Private Key Content from an Environment Variable](#private-key-content-from-an-environment-variable) | `MIIEvQIBADANBgkqhkiG9w0B...` |
 | `SNOWFLAKE_PRIVATE_KEY_FILE_PWD` | Passphrase for encrypted private key | `my_key_password` |
 | `SNOWFLAKE_TOKEN_FILE_PATH` | Path to OAuth token file (for external OAuth only) | `~/.snowflake/oauth_token.txt` |
 
@@ -1291,6 +1354,8 @@ schemachange deploy --out-of-order
 | Script version ≤ max applied, already run | ⏭️ Skip | ⏭️ Skip |
 | Script version ≤ max applied, never run | ⏭️ Skip | ✅ **Apply** |
 
+This table assumes the default `checksum-changed-action: IGNORE`. To detect or deliberately re-execute modified, already-applied scripts, see [Changed Versioned Scripts](#changed-versioned-scripts).
+
 #### Configuration
 
 **CLI:**
@@ -1329,6 +1394,59 @@ out-of-order: true
 |--------|-------------------------------|
 | `--raise-exception-on-ignored-versioned-script` | Irrelevant—scripts are applied instead of ignored |
 | `--dry-run` | Shows which out-of-order scripts would be applied |
+
+### Changed Versioned Scripts
+
+By default, editing an already-applied versioned (`V`) script does **not** run the edited version: schemachange logs `Script checksum has drifted since application`, skips the script, and continues successfully. Use `--checksum-changed-action ERROR` to make this condition fail a CI/CD deployment.
+
+| Action | Applied V-script with a changed checksum |
+|--------|-----------------------------------------|
+| `IGNORE` (default) | Log at INFO and skip, preserving existing behavior. |
+| `ERROR` | Stop at the first changed script and exit with code 1, including during `--dry-run`. Report the script, both checksums, and recovery guidance. |
+| `EXECUTE` | Re-run the script. Requires `--out-of-order`; otherwise warn at startup and skip changed applied scripts. |
+
+Unchanged applied V-scripts are always skipped. New V-scripts retain the existing version-ordering rules. Repeatable (`R`) and always (`A`) scripts are unaffected. The policy applies to both SQL and CLI (`.cli.yml`) V-scripts.
+
+**Configuration** (priority: CLI > environment variable > YAML > default):
+
+```bash
+schemachange deploy --checksum-changed-action ERROR
+# Equivalent CLI spelling: --schemachange-checksum-changed-action ERROR
+
+export SCHEMACHANGE_CHECKSUM_CHANGED_ACTION=ERROR
+schemachange deploy
+```
+
+```yaml
+config-version: 2
+schemachange:
+  checksum-changed-action: ERROR
+```
+
+For YAML config version 1, put `checksum-changed-action: ERROR` at the root level. Environment and YAML values are case-insensitive; CLI values are uppercase.
+
+**Recovering from drift:** Restore the applied script and its rendering inputs, then put intended changes in a new versioned script. Checksums are calculated from rendered content, so changed Jinja variables or included templates can cause drift without an edit to the script itself. Historical changes to checksum calculation can also cause drift after an upgrade; see [checksum upgrade troubleshooting](https://github.com/Snowflake-Labs/schemachange/blob/master/TROUBLESHOOTING.md#checksum-drift-after-upgrading-to-v430-or-v431). `IGNORE` does not update the recorded checksum.
+
+For deliberate re-execution in a development environment:
+
+```bash
+schemachange deploy --checksum-changed-action EXECUTE --out-of-order
+```
+
+Re-execution uses the normal execution and history-recording paths. After a successful re-execution, subsequent deployments compare against its checksum. A failed re-execution stops deployment and does not replace the last successful checksum. Review whether a script is safe to run again before using `EXECUTE`. During `--dry-run`, it reports the intended execution without running migration commands or recording execution history.
+
+`ERROR` checks scripts as deployment reaches them; it is not a pre-deployment scan or a rollback guarantee. Earlier migrations may already have run, particularly with `--out-of-order`. Run a separate `--dry-run --checksum-changed-action ERROR` first if you want to check for drift before executing migrations.
+
+For example, in a CI shell step:
+
+```bash
+schemachange deploy --dry-run --checksum-changed-action ERROR &&
+  schemachange deploy --checksum-changed-action ERROR
+```
+
+The real deployment runs only if the dry-run succeeds. Use the same connection, script folder, variables, and ordering options for both commands. Keeping `ERROR` on the real deployment checks for drift again, but does not make deployment atomic or roll back earlier DDL if a later script fails.
+
+`--raise-exception-on-ignored-versioned-script` remains independent: it errors when a **new**, unapplied script is skipped due to version ordering. `--checksum-changed-action ERROR` detects changes to **already-applied** scripts, regardless of `--out-of-order`.
 
 ## Upgrading to 4.1.0
 
@@ -1407,7 +1525,7 @@ compatibility with versions prior to 3.2.
 
 This is the main command that runs the deployment process.
 
-**Usage:** `schemachange deploy [-h] [--config-folder CONFIG_FOLDER] [--config-file-name CONFIG_FILE_NAME] [-f ROOT_FOLDER] [-m MODULES_FOLDER] [-c CHANGE_HISTORY_TABLE] [-V VARS] [--create-change-history-table] [-ac] [--dry-run] [--out-of-order] [-Q QUERY_TAG] [-L LOG_LEVEL] [-C CONNECTION_NAME] [--connections-file-path CONNECTIONS_FILE_PATH] [-a ACCOUNT] [-u USER] [-r ROLE] [-w WAREHOUSE] [-d DATABASE] [-s SCHEMA] [--snowflake-authenticator AUTHENTICATOR] [--snowflake-private-key-path PATH] [--snowflake-token-file-path PATH]`
+**Usage:** `schemachange deploy [-h] [--config-folder CONFIG_FOLDER] [--config-file-name CONFIG_FILE_NAME] [-f ROOT_FOLDER] [-m MODULES_FOLDER] [-c CHANGE_HISTORY_TABLE] [-V VARS] [--create-change-history-table] [-ac] [--dry-run] [--out-of-order] [--checksum-changed-action {IGNORE,ERROR,EXECUTE}] [-Q QUERY_TAG] [-L LOG_LEVEL] [-C CONNECTION_NAME] [--connections-file-path CONNECTIONS_FILE_PATH] [-a ACCOUNT] [-u USER] [-r ROLE] [-w WAREHOUSE] [-d DATABASE] [-s SCHEMA] [--snowflake-authenticator AUTHENTICATOR] [--snowflake-private-key-path PATH] [--snowflake-token-file-path PATH]`
 
 #### Command-Line Arguments
 
@@ -1437,6 +1555,7 @@ Most arguments also support short forms (single dash, single letter) for conveni
 | `-ac`<br/>`--schemachange-autocommit`<br/>`--autocommit` *(deprecated)* | `SCHEMACHANGE_AUTOCOMMIT` | Enable autocommit for DML commands (default: false) |
 | `--schemachange-dry-run`<br/>`--dry-run` *(deprecated)* | `SCHEMACHANGE_DRY_RUN` | Run in dry run mode (default: false) |
 | `--out-of-order` | `SCHEMACHANGE_OUT_OF_ORDER` | Allow out-of-order versioned script execution for parallel development (default: false) |
+| `--checksum-changed-action`, `--schemachange-checksum-changed-action` | `SCHEMACHANGE_CHECKSUM_CHANGED_ACTION` | Handle changed applied V-scripts: `IGNORE` (default), `ERROR`, or `EXECUTE`. `EXECUTE` requires `--out-of-order`; otherwise changed applied scripts are skipped. |
 | `-Q`<br/>`--schemachange-query-tag`<br/>`--query-tag` *(deprecated)* | `SCHEMACHANGE_QUERY_TAG` | String to include in `QUERY_TAG` attached to every SQL statement |
 | `-L`<br/>`--schemachange-log-level`<br/>`--log-level` *(deprecated)* | `SCHEMACHANGE_LOG_LEVEL` | Logging level: `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL` (default: `INFO`) |
 | `-C`<br/>`--schemachange-connection-name`<br/>`--connection-name` *(deprecated)* | `SCHEMACHANGE_CONNECTION_NAME` | Connection profile name from `connections.toml` |
@@ -1593,8 +1712,8 @@ Common issues covered in the troubleshooting guide:
 
 In order to run schemachange you must have the following:
 
-* **Python 3.10 or later** - schemachange requires Python 3.10 or newer (see [Supported Python Versions](#supported-python-versions) below)
-* **Snowflake Python Connector (version 2.8+, but < 5.0)** - Install via `pip install schemachange` which includes the appropriate connector version. See the [Snowflake Python Connector documentation](https://docs.snowflake.com/en/user-guide/python-connector-install.html) for more details
+* **Python 3.11 or later** - schemachange requires Python 3.11 or newer (see [Supported Python Versions](#supported-python-versions) below)
+* **Snowflake Python Connector (version 4.8.1+, but < 6.0)** - Install via `pip install schemachange` which includes the appropriate connector version. See the [Snowflake Python Connector documentation](https://docs.snowflake.com/en/user-guide/python-connector-install.html) for more details
 * You will need to create the change history table used by schemachange in Snowflake (
   see [Change History Table](#change-history-table) above for more details)
     * First, you will need to create a database to store your change history table (schemachange will not help you with
@@ -1618,8 +1737,8 @@ schemachange follows Python's official [end-of-life schedule](https://endoflife.
 |----------------|--------|-------|
 | 3.13 | ✅ Supported | Fully tested and supported |
 | 3.12 | ✅ Supported | Fully tested and supported |
-| 3.11 | ✅ Supported | Fully tested and supported |
-| 3.10 | ✅ Supported | Minimum required version |
+| 3.11 | ✅ Supported | Minimum required version |
+| 3.10 | ❌ Not supported | Dropped in version 4.5.0 (reached EOL October 2026) |
 | 3.9 | ❌ Not supported | Dropped in version 4.1.0 (reached EOL October 31, 2025) |
 | 3.8 | ❌ Not supported | Dropped in version 4.0.0 |
 

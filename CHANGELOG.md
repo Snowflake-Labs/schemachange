@@ -4,8 +4,25 @@ All notable changes to this project will be documented in this file.
 *The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).*
 
 ## [Unreleased]
+### Added
+- `--checksum-changed-action` (`IGNORE`, `ERROR`, `EXECUTE`) to control changed, already-applied versioned scripts. Default is `IGNORE`; `EXECUTE` requires `--out-of-order` (#349, #479)
+- Support for `snowflake-connector-python` 5.x (#478)
+- Document key-pair authentication with key content via SNOWFLAKE_PRIVATE_KEY (#252, #485)
+
+### Changed
+- Network errors under connector 5.x are reported as `DatabaseError` instead of `HttpError`. The exit code is still 3 (#478)
+
+### Removed
+- Python 3.10 support. Python 3.10 reached end of life in October 2026; stay on 4.4.x if you cannot upgrade (#488)
+
 ### Fixed
-- Scripts with a backslash-escaped quote in a string (for example `'Employer\'s'`) were split into the wrong statements, causing "Actual statement count 2 did not match the desired statement count 1" (#473)
+- Versioned scripts with multiple history entries no longer show as drifted after a successful re-execution (#479)
+- Restore the configured role before recording a failed script, so the Failed row is written (#453, #480)
+- Split SQL correctly when a string contains a backslash-escaped quote, such as `'Employer\'s'` (#473, #481)
+
+### Security
+- Raised the minimum `snowflake-connector-python` to 4.8.1 to exclude releases with known CVEs, including CVE-2026-15925 (#488)
+- Private key content set through `SNOWFLAKE_PRIVATE_KEY` or YAML `private-key` appeared in `--log-level DEBUG` output; it is now redacted (#484, #252)
 
 ## [4.4.0] - 2026-10-23
 ### Added

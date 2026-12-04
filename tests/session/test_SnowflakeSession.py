@@ -54,6 +54,114 @@ def cursor_returning(rows: list) -> mock.MagicMock:
 
 
 class TestSnowflakeSession:
+    def test_fetch_versioned_scripts_keeps_latest_success_across_cursors(self, session: SnowflakeSession):
+        # Rows arrive newest first, even when the result spans multiple cursors.
+        with mock.patch.object(session, "execute_snowflake_query") as query:
+            query.return_value = [
+                [("1.2.0", "V1.2.0__example.sql", "new-checksum")],
+                [
+                    ("1.10.0", "V1.10.0__later.sql", "later-checksum"),
+                    ("1.2.0", "V1.2.0__example.sql", "old-checksum"),
+                ],
+            ]
+            history, maximum = session.fetch_versioned_scripts()
+
+        assert history["V1.2.0__example.sql"]["checksum"] == "new-checksum"
+        assert history["V1.10.0__later.sql"]["checksum"] == "later-checksum"
+        assert maximum == "1.10.0"
+        # Failed re-executions must not replace the last successful checksum.
+        assert "STATUS = 'Success'" in query.call_args.args[0]
+        assert "ORDER BY INSTALLED_ON DESC" in query.call_args.args[0]
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            snowflake.connector.errors.ProgrammingError(msg="boom", errno=1003, sqlstate="42000"),
+            snowflake.connector.errors.DatabaseError("Insufficient privileges"),
+            RuntimeError("unexpected"),
+        ],
+        ids=["programming_error", "database_error", "unexpected_error"],
+    )
+    def test_failed_script_resets_session_before_recording_history(self, session: SnowflakeSession, error):
+        # A script may leave the session on a role that can't reach the change history table (#453).
+        script = VersionedScript(
+            version="1.0.0", description="test", name="V1.0.0__test.sql", file_path=Path("V1.0.0__test.sql")
+        )
+        calls = mock.Mock()
+        with (
+            mock.patch.object(session, "execute_snowflake_query", side_effect=error),
+            mock.patch.object(session, "reset_session", side_effect=lambda **_: calls.reset_session()),
+            mock.patch.object(session, "reset_query_tag"),
+            mock.patch.object(session, "record_change_history", side_effect=lambda **kw: calls.record(kw["status"])),
+            pytest.raises(ScriptExecutionError),
+        ):
+            session.apply_change_script(script=script, script_content="SELECT 1", dry_run=False, logger=session.logger)
+
+        assert calls.mock_calls == [mock.call.reset_session(), mock.call.reset_session(), mock.call.record("Failed")]
+
+    def test_failed_reset_does_not_hide_script_error(self, session: SnowflakeSession):
+        script = VersionedScript(
+            version="1.0.0", description="test", name="V1.0.0__test.sql", file_path=Path("V1.0.0__test.sql")
+        )
+        script_error = snowflake.connector.errors.ProgrammingError(msg="script failed", errno=1003)
+        resets = iter([None, snowflake.connector.errors.DatabaseError("reset failed")])
+
+        def reset_session(**_):
+            outcome = next(resets)
+            if outcome is not None:
+                raise outcome
+
+        with (
+            mock.patch.object(session, "execute_snowflake_query", side_effect=script_error),
+            mock.patch.object(session, "reset_session", side_effect=reset_session),
+            mock.patch.object(session, "reset_query_tag"),
+            mock.patch.object(session, "record_change_history") as record,
+            pytest.raises(ScriptExecutionError, match="script failed"),
+        ):
+            session.apply_change_script(script=script, script_content="SELECT 1", dry_run=False, logger=session.logger)
+
+        assert record.call_args.kwargs["status"] == "Failed"
+        warnings = [call.args[0] for call in session.logger.calls if call.method_name == "warning"]
+        assert warnings == ["Could not reset session before recording failed script"]
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            snowflake.connector.errors.ProgrammingError(msg="script failed", errno=1003, sqlstate="42000"),
+            snowflake.connector.errors.DatabaseError("script failed"),
+            RuntimeError("script failed"),
+        ],
+        ids=["programming_error", "database_error", "unexpected_error"],
+    )
+    def test_failed_history_insert_does_not_hide_script_error(self, session: SnowflakeSession, error):
+        # If the reset fails, the session is usually still on the script's role, so the insert fails too.
+        script = VersionedScript(
+            version="1.0.0", description="test", name="V1.0.0__test.sql", file_path=Path("V1.0.0__test.sql")
+        )
+        resets = iter([None, snowflake.connector.errors.DatabaseError("reset failed")])
+
+        def reset_session(**_):
+            outcome = next(resets)
+            if outcome is not None:
+                raise outcome
+
+        insert_error = snowflake.connector.errors.ProgrammingError(msg="Object does not exist or not authorized")
+        with (
+            mock.patch.object(session, "execute_snowflake_query", side_effect=error),
+            mock.patch.object(session, "reset_session", side_effect=reset_session),
+            mock.patch.object(session, "reset_query_tag"),
+            mock.patch.object(session, "record_change_history", side_effect=insert_error),
+            pytest.raises(ScriptExecutionError, match="script failed") as exc_info,
+        ):
+            session.apply_change_script(script=script, script_content="SELECT 1", dry_run=False, logger=session.logger)
+
+        assert exc_info.value.original_exception is error
+        warnings = [call.args[0] for call in session.logger.calls if call.method_name == "warning"]
+        assert warnings == [
+            "Could not reset session before recording failed script",
+            "Could not record failed script in change history",
+        ]
+
     @pytest.mark.parametrize(
         "block",
         [

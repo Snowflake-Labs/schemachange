@@ -131,7 +131,7 @@ class SnowflakeSession:
         masked_connect_kwargs = {
             k: v
             for k, v in connect_kwargs.items()
-            if k not in ["password", "token", "private_key_passphrase", "private_key_file_pwd"]
+            if k not in ["password", "token", "private_key", "private_key_passphrase", "private_key_file_pwd"]
         }
         self.logger.debug("snowflake.connector.connect kwargs", **masked_connect_kwargs)
         self.con = snowflake.connector.connect(**connect_kwargs)
@@ -467,6 +467,10 @@ class SnowflakeSession:
         for cursor in results:
             for version, script, checksum in cursor:
                 versions.append(version if version != "" else None)
+                # Results are newest first. Keep the latest successful execution
+                # when a versioned script has been re-executed after checksum drift.
+                if script in versioned_scripts:
+                    continue
                 versioned_scripts[script] = {
                     "version": version,
                     "script": script,
@@ -493,6 +497,35 @@ class SnowflakeSession:
             reset_query.append(f"USE SCHEMA IDENTIFIER('{self.schema}');")
 
         self.execute_snowflake_query("\n".join(reset_query), logger=logger)
+
+    def _record_failure(self, script, checksum: str, execution_time: int, logger: structlog.BoundLogger) -> None:
+        """Record a failed script in change history without ever hiding the script's own error (#453).
+
+        A failed script can leave the session on a role that can't reach the change history table,
+        so the configured role/warehouse/database/schema is restored first. Either step can still fail
+        (e.g. the reset fails and the insert then runs on the script's role). Both are logged as
+        warnings instead of raised, so the caller always raises the ScriptExecutionError.
+        """
+        try:
+            self.reset_session(logger=logger)
+        except Exception as e:
+            # The history insert may still succeed on the current role
+            logger.warning("Could not reset session before recording failed script", error_message=str(e))
+
+        try:
+            self.record_change_history(
+                script=script,
+                checksum=checksum,
+                execution_time=execution_time,
+                status="Failed",
+                logger=logger,
+            )
+        except Exception as e:
+            logger.warning(
+                "Could not record failed script in change history",
+                script_name=script.name,
+                error_message=str(e),
+            )
 
     def reset_query_tag(self, logger: structlog.BoundLogger, extra_tag=None):
         query_tag = self.session_parameters["QUERY_TAG"]
@@ -555,13 +588,7 @@ class SnowflakeSession:
                 )
 
                 # Record the failed execution in change history
-                self.record_change_history(
-                    script=script,
-                    checksum=checksum,
-                    execution_time=execution_time,
-                    status="Failed",
-                    logger=logger,
-                )
+                self._record_failure(script=script, checksum=checksum, execution_time=execution_time, logger=logger)
 
                 raise ScriptExecutionError(
                     script_name=script.name,
@@ -587,13 +614,7 @@ class SnowflakeSession:
                 )
 
                 # Record the failed execution in change history
-                self.record_change_history(
-                    script=script,
-                    checksum=checksum,
-                    execution_time=execution_time,
-                    status="Failed",
-                    logger=logger,
-                )
+                self._record_failure(script=script, checksum=checksum, execution_time=execution_time, logger=logger)
 
                 raise ScriptExecutionError(
                     script_name=script.name,
@@ -617,13 +638,7 @@ class SnowflakeSession:
                 )
 
                 # Record the failed execution in change history
-                self.record_change_history(
-                    script=script,
-                    checksum=checksum,
-                    execution_time=execution_time,
-                    status="Failed",
-                    logger=logger,
-                )
+                self._record_failure(script=script, checksum=checksum, execution_time=execution_time, logger=logger)
 
                 raise ScriptExecutionError(
                     script_name=script.name,
