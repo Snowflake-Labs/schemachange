@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 - Versioned scripts with multiple history entries no longer show as drifted after a successful re-execution (#479)
 - Restore the configured role before recording a failed script, so the Failed row is written (#453, #480)
+- Split SQL correctly when a string contains a backslash-escaped quote, such as `'Employer\'s'` (#473, #481)
 
 ### Security
 - Raised the minimum `snowflake-connector-python` to 4.8.1 to exclude releases with known CVEs, including CVE-2026-15925 (#488)
