@@ -102,6 +102,46 @@ class TestSnowflakeSession:
             session.apply_change_script(script=script, script_content="SELECT 1", dry_run=False, logger=session.logger)
 
         assert record.call_args.kwargs["status"] == "Failed"
+        warnings = [call.args[0] for call in session.logger.calls if call.method_name == "warning"]
+        assert warnings == ["Could not reset session before recording failed script"]
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            snowflake.connector.errors.ProgrammingError(msg="script failed", errno=1003, sqlstate="42000"),
+            snowflake.connector.errors.DatabaseError("script failed"),
+            RuntimeError("script failed"),
+        ],
+        ids=["programming_error", "database_error", "unexpected_error"],
+    )
+    def test_failed_history_insert_does_not_hide_script_error(self, session: SnowflakeSession, error):
+        # If the reset fails, the session is usually still on the script's role, so the insert fails too.
+        script = VersionedScript(
+            version="1.0.0", description="test", name="V1.0.0__test.sql", file_path=Path("V1.0.0__test.sql")
+        )
+        resets = iter([None, snowflake.connector.errors.DatabaseError("reset failed")])
+
+        def reset_session(**_):
+            outcome = next(resets)
+            if outcome is not None:
+                raise outcome
+
+        insert_error = snowflake.connector.errors.ProgrammingError(msg="Object does not exist or not authorized")
+        with (
+            mock.patch.object(session, "execute_snowflake_query", side_effect=error),
+            mock.patch.object(session, "reset_session", side_effect=reset_session),
+            mock.patch.object(session, "reset_query_tag"),
+            mock.patch.object(session, "record_change_history", side_effect=insert_error),
+            pytest.raises(ScriptExecutionError, match="script failed") as exc_info,
+        ):
+            session.apply_change_script(script=script, script_content="SELECT 1", dry_run=False, logger=session.logger)
+
+        assert exc_info.value.original_exception is error
+        warnings = [call.args[0] for call in session.logger.calls if call.method_name == "warning"]
+        assert warnings == [
+            "Could not reset session before recording failed script",
+            "Could not record failed script in change history",
+        ]
 
     @pytest.mark.parametrize(
         "block",

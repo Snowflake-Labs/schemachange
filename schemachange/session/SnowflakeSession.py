@@ -494,13 +494,34 @@ class SnowflakeSession:
 
         self.execute_snowflake_query("\n".join(reset_query), logger=logger)
 
-    def _reset_session_before_failure_history(self, logger: structlog.BoundLogger) -> None:
-        """Restore the configured role/warehouse/database/schema before recording a failure (#453)."""
+    def _record_failure(self, script, checksum: str, execution_time: int, logger: structlog.BoundLogger) -> None:
+        """Record a failed script in change history without ever hiding the script's own error (#453).
+
+        A failed script can leave the session on a role that can't reach the change history table,
+        so the configured role/warehouse/database/schema is restored first. Either step can still fail
+        (e.g. the reset fails and the insert then runs on the script's role). Both are logged as
+        warnings instead of raised, so the caller always raises the ScriptExecutionError.
+        """
         try:
             self.reset_session(logger=logger)
         except Exception as e:
-            # Never hide the script's own error; the history insert may still succeed.
+            # The history insert may still succeed on the current role
             logger.warning("Could not reset session before recording failed script", error_message=str(e))
+
+        try:
+            self.record_change_history(
+                script=script,
+                checksum=checksum,
+                execution_time=execution_time,
+                status="Failed",
+                logger=logger,
+            )
+        except Exception as e:
+            logger.warning(
+                "Could not record failed script in change history",
+                script_name=script.name,
+                error_message=str(e),
+            )
 
     def reset_query_tag(self, logger: structlog.BoundLogger, extra_tag=None):
         query_tag = self.session_parameters["QUERY_TAG"]
@@ -563,14 +584,7 @@ class SnowflakeSession:
                 )
 
                 # Record the failed execution in change history
-                self._reset_session_before_failure_history(logger=logger)
-                self.record_change_history(
-                    script=script,
-                    checksum=checksum,
-                    execution_time=execution_time,
-                    status="Failed",
-                    logger=logger,
-                )
+                self._record_failure(script=script, checksum=checksum, execution_time=execution_time, logger=logger)
 
                 raise ScriptExecutionError(
                     script_name=script.name,
@@ -596,14 +610,7 @@ class SnowflakeSession:
                 )
 
                 # Record the failed execution in change history
-                self._reset_session_before_failure_history(logger=logger)
-                self.record_change_history(
-                    script=script,
-                    checksum=checksum,
-                    execution_time=execution_time,
-                    status="Failed",
-                    logger=logger,
-                )
+                self._record_failure(script=script, checksum=checksum, execution_time=execution_time, logger=logger)
 
                 raise ScriptExecutionError(
                     script_name=script.name,
@@ -627,14 +634,7 @@ class SnowflakeSession:
                 )
 
                 # Record the failed execution in change history
-                self._reset_session_before_failure_history(logger=logger)
-                self.record_change_history(
-                    script=script,
-                    checksum=checksum,
-                    execution_time=execution_time,
-                    status="Failed",
-                    logger=logger,
-                )
+                self._record_failure(script=script, checksum=checksum, execution_time=execution_time, logger=logger)
 
                 raise ScriptExecutionError(
                     script_name=script.name,
