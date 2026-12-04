@@ -11,7 +11,7 @@ All notable changes to this project will be documented in this file.
 - Use the latest successful execution's checksum when a versioned script has multiple history entries, so a successful re-execution is not repeatedly flagged as drift.
 
 ### Upgrade Notes
-- **Snowflake Connector upgrade:** Support for `snowflake-connector-python` is now `>=4.0,<5.3`. Connector 4.0.0 rejects configuration files writable by group or others (`ConfigSourceError`) and may require permissions on shared runners to be corrected. Connector 5.1.0 has removed the `disable_console_login` and `oauth_disable_console_login` parameters in favor of warnings.
+- **Snowflake Connector upgrade:** Support for `snowflake-connector-python` is now `>=4.0,<6.0`. Connector 4.0.0 rejects configuration files writable by group or others (`ConfigSourceError`) and may require permissions on shared runners to be corrected. Connector 5.1.0 has removed the `disable_console_login` and `oauth_disable_console_login` parameters in favor of warnings.
 - **Network error handling with connector v5:** Connector 5.x no longer raises `HttpError`. Network failures are now reported through the `DatabaseError` handler. The exit code is unchanged (3), but the error message is different.
 
 ## [4.4.0] - 2026-10-23
