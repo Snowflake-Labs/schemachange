@@ -63,7 +63,7 @@ class TestPrivateKeyContentRedaction:
             additional_snowflake_params={"login_timeout": 30},
         )
 
-        assert "30" not in config.secrets
+        assert config.secrets == set()
 
     def test_yaml_v2_private_key_triggers_security_warning(self):
         raw_config = {
@@ -93,7 +93,7 @@ class TestPrivateKeyContentPassThrough:
         return mock_connect.call_args.kwargs, logger
 
     def test_file_and_content_are_both_passed_to_the_connector(self):
-        # The connector decides what to do when both are set (v5 rejects it with a clear error)
+        # schemachange passes both through; the connector decides which one to use
         connect_kwargs, logger = self._connect(
             private_key_file="/path/to/key.p8",
             additional_snowflake_params={"private_key": FAKE_KEY},

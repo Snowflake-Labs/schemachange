@@ -24,6 +24,8 @@ on:
       - master
 
   push:
+    branches:
+      - master # Keeps the README status badge current after each merge
     tags:
       - "v*" # Push events to matching v*, i.e. v3.6.2, v4.0.0
 
@@ -34,7 +36,12 @@ jobs:
       fail-fast: false
       matrix:
         os: ["ubuntu-latest", "macos-latest", "windows-latest"]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13"]
+        include:
+          # Test connector v4 on Python 3.11+ (lock defaults to v5 there)
+          - os: ubuntu-latest
+            python-version: "3.11"
+            connector-version: "<5.0"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7.0.0
@@ -49,12 +56,17 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
         run: uv sync --all-extras
+      - name: Pin connector version
+        if: matrix.connector-version
+        run: uv pip install "snowflake-connector-python${{ matrix.connector-version }}"
       - name: Lint with ruff
-        run: uv run ruff check . --output-format=github
+        run: uv run --no-sync ruff check . --output-format=github
       - name: Format check with ruff
-        run: uv run ruff format --check .
+        run: uv run --no-sync ruff format --check .
       - name: Test with pytest
-        run: uv run pytest
+        run: |
+          uv run --no-sync python -c "import snowflake.connector as s; print('connector', s.__version__)"
+          uv run --no-sync pytest
 
   integration-test:
     needs: lint-and-test
@@ -72,7 +84,7 @@ jobs:
           - ${{ vars.SCHEMACHANGE_LINUX_RUNNER || 'ubuntu-latest' }}
           - ${{ vars.SCHEMACHANGE_MACOS_RUNNER || 'macos-latest' }}
           - ${{ vars.SCHEMACHANGE_WINDOWS_RUNNER || 'windows-latest' }}
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13"]
     runs-on: ${{ matrix.os }}
     env:
       SNOWFLAKE_ACCOUNT: ${{ secrets.SCHEMACHANGE_SNOWFLAKE_ACCOUNT }}
@@ -90,6 +102,8 @@ jobs:
         with:
           enable-cache: true
           cache-suffix: ${{ matrix.python-version }}
+          # Scenarios share a cache key per Python version; save from one to avoid reserve races.
+          save-cache: ${{ matrix.scenario-name == 'basics_demo' }}
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v6
         with:
