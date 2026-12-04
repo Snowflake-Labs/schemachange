@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 - `--checksum-changed-action` (`IGNORE`, `ERROR`, `EXECUTE`) to control changed, already-applied versioned scripts. Default is `IGNORE`; `EXECUTE` requires `--out-of-order` (#349, #479)
 - Support for `snowflake-connector-python` 5.x (#478)
+- Document key-pair authentication with key content via SNOWFLAKE_PRIVATE_KEY (#252, #485)
 
 ### Changed
 - Network errors under connector 5.x are reported as `DatabaseError` instead of `HttpError`. The exit code is still 3 (#478)
@@ -19,6 +20,7 @@ All notable changes to this project will be documented in this file.
 
 ### Security
 - Raised the minimum `snowflake-connector-python` to 4.8.1 to exclude releases with known CVEs, including CVE-2026-15925 (#488)
+- Private key content set through `SNOWFLAKE_PRIVATE_KEY` or YAML `private-key` appeared in `--log-level DEBUG` output; it is now redacted (#484, #252)
 
 ## [4.4.0] - 2026-10-23
 ### Added
