@@ -131,7 +131,7 @@ class SnowflakeSession:
         masked_connect_kwargs = {
             k: v
             for k, v in connect_kwargs.items()
-            if k not in ["password", "token", "private_key_passphrase", "private_key_file_pwd"]
+            if k not in ["password", "token", "private_key", "private_key_passphrase", "private_key_file_pwd"]
         }
         self.logger.debug("snowflake.connector.connect kwargs", **masked_connect_kwargs)
         self.con = snowflake.connector.connect(**connect_kwargs)
@@ -467,6 +467,10 @@ class SnowflakeSession:
         for cursor in results:
             for version, script, checksum in cursor:
                 versions.append(version if version != "" else None)
+                # Results are newest first. Keep the latest successful execution
+                # when a versioned script has been re-executed after checksum drift.
+                if script in versioned_scripts:
+                    continue
                 versioned_scripts[script] = {
                     "version": version,
                     "script": script,
