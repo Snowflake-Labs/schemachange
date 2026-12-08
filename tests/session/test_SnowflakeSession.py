@@ -15,6 +15,24 @@ from schemachange.session.Script import RepeatableScript, VersionedScript
 from schemachange.session.SnowflakeSession import SnowflakeSession
 
 
+def mock_cursor() -> mock.MagicMock:
+    cursor = mock.MagicMock()
+    cursor.__enter__.return_value = cursor
+
+    def close_cursor(*args):
+        cursor.close()
+
+    cursor.__exit__.side_effect = close_cursor
+    cursor.nextset.return_value = None
+    return cursor
+
+
+def mock_connection() -> mock.Mock:
+    connection = mock.Mock()
+    connection.cursor.return_value = mock_cursor()
+    return connection
+
+
 @pytest.fixture
 def session() -> SnowflakeSession:
     change_history_table = ChangeHistoryTable()
@@ -22,7 +40,7 @@ def session() -> SnowflakeSession:
 
     with mock.patch("snowflake.connector.connect") as mock_connect:
         # Mock the connection object
-        mock_conn = mock.Mock()
+        mock_conn = mock_connection()
         mock_conn.account = "account"
         mock_conn.user = "user"
         mock_conn.role = "role"
@@ -48,7 +66,7 @@ def session() -> SnowflakeSession:
 
 def cursor_returning(rows: list) -> mock.MagicMock:
     """A mock cursor that is iterable over `rows` and records execute() calls."""
-    cursor = mock.MagicMock()
+    cursor = mock_cursor()
     cursor.__iter__.return_value = iter(rows)
     return cursor
 
@@ -88,72 +106,83 @@ class TestSnowflakeSession:
         ],
     )
     def test_execute_snowflake_query_sends_begin_end_block_unsplit(self, session: SnowflakeSession, block):
-        """Regression (#421): a BEGIN...END fragment must reach Snowflake as ONE command.
-
-        connection.execute_string() re-splits its input on every ';' with the connector's
-        own splitter, which cut the block at its first inner semicolon (001003 syntax error).
-        """
         session.con.reset_mock()
 
         session.execute_snowflake_query(block, logger=session.logger)
 
         session.con.execute_string.assert_not_called()
-        executed = [call.args[0] for call in session.con.cursor.return_value.execute.call_args_list]
-        assert executed == [block]
+        session.con.cursor.return_value.execute.assert_called_once_with(block, num_statements=0)
 
-    def test_execute_snowflake_query_one_cursor_per_statement_in_order(self, session: SnowflakeSession):
-        """Ordinary multi-statement SQL still runs one statement per execute, in order."""
+    def test_execute_snowflake_query_reads_result_sets_in_order(self, session: SnowflakeSession):
         session.con.reset_mock()
-        cursors = [mock.MagicMock(name=f"cursor_{i}") for i in range(3)]
-        session.con.cursor.side_effect = cursors
+        cursor = mock_cursor()
+        cursor.__iter__.side_effect = [iter([(1,)]), iter([(2,)])]
+        cursor.nextset.side_effect = [cursor, None]
+        session.con.cursor.return_value = cursor
+        sql = "SELECT 1;\nSELECT 2;"
 
-        results = session.execute_snowflake_query(
-            "CREATE TABLE a (id INT);\nINSERT INTO a VALUES (1);\nSELECT * FROM a;",
-            logger=session.logger,
-        )
+        results = session.execute_snowflake_query(sql, logger=session.logger, fetch_results=True)
 
-        assert results == cursors
-        assert [c.execute.call_args.args[0] for c in cursors] == [
-            "CREATE TABLE a (id INT);",
-            "INSERT INTO a VALUES (1);",
-            "SELECT * FROM a;",
-        ]
+        assert results == [[(1,)], [(2,)]]
+        cursor.execute.assert_called_once_with(sql, num_statements=0)
+        cursor.close.assert_called_once()
 
-    def test_execute_snowflake_query_keeps_cursors_open_for_callers(self, session: SnowflakeSession):
-        """Callers iterate the returned cursors after the call, so they must not be closed."""
+    def test_execute_snowflake_query_does_not_fetch_unwanted_rows(self, session: SnowflakeSession):
         session.con.reset_mock()
         cursor = cursor_returning([("row",)])
+        cursor.nextset.return_value = None
         session.con.cursor.return_value = cursor
 
         results = session.execute_snowflake_query("SELECT 1;", logger=session.logger)
 
-        cursor.close.assert_not_called()
-        assert [list(c) for c in results] == [[("row",)]]
+        cursor.__iter__.assert_not_called()
+        cursor.close.assert_called_once()
+        assert results == []
+
+    def test_execute_snowflake_query_empty_input(self, session: SnowflakeSession):
+        session.con.reset_mock()
+        assert session.execute_snowflake_query(" \n ", logger=session.logger) == []
+        session.con.cursor.assert_not_called()
+        session.con.commit.assert_called_once()
 
     def test_execute_snowflake_query_commits_once_after_all_statements(self, session: SnowflakeSession):
         session.con.reset_mock()
 
         session.execute_snowflake_query("SELECT 1;\nSELECT 2;", logger=session.logger)
 
-        assert session.con.cursor.return_value.execute.call_count == 2
+        session.con.cursor.return_value.execute.assert_called_once_with("SELECT 1;\nSELECT 2;", num_statements=0)
         session.con.commit.assert_called_once()
         session.con.rollback.assert_not_called()
 
     def test_execute_snowflake_query_rolls_back_when_a_statement_fails(self, session: SnowflakeSession):
         session.con.reset_mock()
-        session.con.cursor.return_value.execute.side_effect = [
-            None,
-            snowflake.connector.errors.ProgrammingError(msg="boom", errno=1003, sqlstate="42000"),
-        ]
+        cursor = session.con.cursor.return_value
+        cursor.nextset.side_effect = snowflake.connector.errors.ProgrammingError(
+            msg="boom", errno=1003, sqlstate="42000"
+        )
 
         with pytest.raises(snowflake.connector.errors.ProgrammingError):
             session.execute_snowflake_query("SELECT 1;\nSELECT BAD;", logger=session.logger)
 
         session.con.rollback.assert_called_once()
         session.con.commit.assert_not_called()
+        cursor.close.assert_called_once()
+
+    def test_execute_snowflake_query_autocommit_does_not_commit_or_roll_back(self, session: SnowflakeSession):
+        session.autocommit = True
+        session.con.reset_mock()
+        cursor = session.con.cursor.return_value
+        cursor.execute.side_effect = snowflake.connector.errors.ProgrammingError(msg="boom")
+
+        with pytest.raises(snowflake.connector.errors.ProgrammingError):
+            session.execute_snowflake_query("SELECT BAD", logger=session.logger)
+
+        session.con.commit.assert_not_called()
+        session.con.rollback.assert_not_called()
+        cursor.close.assert_called_once()
 
     def test_fetch_change_history_metadata_exists(self, session: SnowflakeSession):
-        # Initialization runs its USE commands through execute_string; queries run through cursor.execute
+        # Queries return their rows before the cursor is closed.
         cursor = cursor_returning([["created", "last_altered"]])
         session.con.cursor.return_value = cursor
 
@@ -460,7 +489,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = "TEST_ROLE"
@@ -488,15 +517,15 @@ class TestSnowflakeSession:
             assert session.warehouse == "TEST_WH"
             assert session.role == "TEST_ROLE"
 
-            # Verify execute_string was called for session initialization
-            assert mock_conn.execute_string.call_count == 1
-
-            # Verify all USE commands were executed
-            executed_query = mock_conn.execute_string.call_args[0][0]
-            assert "USE ROLE IDENTIFIER('TEST_ROLE');" in executed_query
-            assert "USE WAREHOUSE IDENTIFIER('TEST_WH');" in executed_query
-            assert "USE DATABASE IDENTIFIER('TEST_DB');" in executed_query
-            assert "USE SCHEMA IDENTIFIER('TEST_SCHEMA');" in executed_query
+            mock_conn.cursor.assert_called_once_with()
+            cursor = mock_conn.cursor.return_value
+            assert cursor.execute.call_args_list == [
+                mock.call("USE ROLE IDENTIFIER('TEST_ROLE');"),
+                mock.call("USE WAREHOUSE IDENTIFIER('TEST_WH');"),
+                mock.call("USE DATABASE IDENTIFIER('TEST_DB');"),
+                mock.call("USE SCHEMA IDENTIFIER('TEST_SCHEMA');"),
+            ]
+            cursor.close.assert_called_once_with()
 
     def test_initialize_session_context_warehouse_only(self):
         """Test session initialization with only warehouse parameter (issue #233, #235)."""
@@ -504,7 +533,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = None
@@ -529,11 +558,10 @@ class TestSnowflakeSession:
             assert session.warehouse == "DEPLOY_WH"
             assert session.role is None
 
-            # Verify execute_string was called for warehouse initialization
-            assert mock_conn.execute_string.call_count == 1
+            mock_conn.cursor.return_value.execute.assert_called_once()
 
             # Verify only USE WAREHOUSE was executed
-            executed_query = mock_conn.execute_string.call_args[0][0]
+            executed_query = mock_conn.cursor.return_value.execute.call_args.args[0]
             assert "USE WAREHOUSE IDENTIFIER('DEPLOY_WH');" in executed_query
             assert "USE ROLE" not in executed_query
             assert "USE DATABASE" not in executed_query
@@ -545,7 +573,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = None
@@ -567,8 +595,7 @@ class TestSnowflakeSession:
             # Verify session object was created successfully
             assert session is not None
 
-            # Verify execute_string was NOT called (no USE commands needed)
-            assert mock_conn.execute_string.call_count == 0
+            mock_conn.cursor.assert_not_called()
 
     def test_initialize_session_context_handles_errors(self):
         """Test session initialization handles errors gracefully with helpful message."""
@@ -576,7 +603,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = "INVALID_ROLE"
@@ -586,7 +613,7 @@ class TestSnowflakeSession:
             mock_conn.session_id = "session_123"
 
             # Simulate error when executing USE commands
-            mock_conn.execute_string.side_effect = Exception("Insufficient privileges")
+            mock_conn.cursor.return_value.execute.side_effect = [None, Exception("Insufficient privileges")]
             mock_connect.return_value = mock_conn
 
             with pytest.raises(ValueError, match="Failed to initialize Snowflake session context"):
@@ -603,13 +630,16 @@ class TestSnowflakeSession:
                     logger=logger,
                 )
 
+            assert mock_conn.cursor.return_value.execute.call_count == 2
+            mock_conn.cursor.return_value.close.assert_called_once_with()
+
     def test_missing_warehouse_connects_but_queries_will_fail(self):
         """Test that connection succeeds without warehouse, but operations requiring warehouse will fail."""
         change_history_table = ChangeHistoryTable()
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = "TEST_ROLE"
@@ -633,9 +663,8 @@ class TestSnowflakeSession:
                 logger=logger,
             )
 
-            # Verify execute_string was called (for role, database, schema - but not warehouse)
-            assert mock_conn.execute_string.call_count == 1
-            executed_query = mock_conn.execute_string.call_args[0][0]
+            assert mock_conn.cursor.return_value.execute.call_count == 3
+            executed_query = "\n".join(call.args[0] for call in mock_conn.cursor.return_value.execute.call_args_list)
             assert "USE ROLE IDENTIFIER('TEST_ROLE');" in executed_query
             assert "USE DATABASE IDENTIFIER('TEST_DB');" in executed_query
             assert "USE SCHEMA IDENTIFIER('TEST_SCHEMA');" in executed_query
@@ -657,7 +686,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = None
@@ -681,7 +710,7 @@ class TestSnowflakeSession:
             assert session is not None
 
             # No USE commands should be executed
-            assert mock_conn.execute_string.call_count == 0
+            mock_conn.cursor.assert_not_called()
 
             # Session object should have None for context parameters
             assert session.role is None
@@ -704,7 +733,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = None
@@ -739,7 +768,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = "test_role"
@@ -762,9 +791,6 @@ class TestSnowflakeSession:
                 return None
 
             mock_conn.cursor.return_value.execute.side_effect = side_effect_func
-            mock_cursor = mock.Mock()
-            mock_conn.cursor.return_value.__enter__ = mock.Mock(return_value=mock_cursor)
-            mock_conn.cursor.return_value.__exit__ = mock.Mock(return_value=False)
             mock_connect.return_value = mock_conn
 
             with mock.patch("schemachange.session.SnowflakeSession.get_snowflake_identifier_string"):
@@ -809,7 +835,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = "test_role"
@@ -828,9 +854,6 @@ class TestSnowflakeSession:
                 return None
 
             mock_conn.cursor.return_value.execute.side_effect = side_effect_func
-            mock_cursor = mock.Mock()
-            mock_conn.cursor.return_value.__enter__ = mock.Mock(return_value=mock_cursor)
-            mock_conn.cursor.return_value.__exit__ = mock.Mock(return_value=False)
             mock_connect.return_value = mock_conn
 
             with mock.patch("schemachange.session.SnowflakeSession.get_snowflake_identifier_string"):
@@ -873,7 +896,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = "test_role"
@@ -912,9 +935,8 @@ class TestSnowflakeSession:
                     logger=logger,
                 )
 
-                # Verify execute_string was only called during initialization
-                # _initialize_session_context makes 1 call with all 4 USE commands
-                assert mock_conn.execute_string.call_count == 1
+                # Only the initialization USE commands were executed.
+                assert mock_conn.cursor.return_value.execute.call_count == 4
 
     def test_apply_change_script_uses_provided_checksum(self):
         """apply_change_script should store the caller-supplied checksum, not recompute from script_content.
@@ -928,7 +950,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = "test_role"
@@ -954,7 +976,7 @@ class TestSnowflakeSession:
 
                 # Simulate an R script with a trailing comment
                 original_content = "CREATE OR REPLACE VIEW my_view AS SELECT 1;\n-- trailing comment"
-                # This is what prepare_for_execution() would produce
+                # Simulate different execution content supplied by a caller.
                 post_transform_content = (
                     "CREATE OR REPLACE VIEW my_view AS SELECT 1;\n"
                     "-- trailing comment\n"
@@ -997,7 +1019,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = "test_role"
@@ -1048,7 +1070,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = "test_role"
@@ -1057,9 +1079,6 @@ class TestSnowflakeSession:
             mock_conn.schema = "test_schema"
             mock_conn.session_id = "session_123"
 
-            mock_cursor = mock.Mock()
-            mock_conn.cursor.return_value.__enter__ = mock.Mock(return_value=mock_cursor)
-            mock_conn.cursor.return_value.__exit__ = mock.Mock(return_value=False)
             mock_connect.return_value = mock_conn
 
             with mock.patch("schemachange.session.SnowflakeSession.get_snowflake_identifier_string"):
@@ -1118,7 +1137,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = "test_role"
@@ -1127,9 +1146,7 @@ class TestSnowflakeSession:
             mock_conn.schema = "test_schema"
             mock_conn.session_id = "session_123"
 
-            mock_cursor = mock.Mock()
-            mock_conn.cursor.return_value.__enter__ = mock.Mock(return_value=mock_cursor)
-            mock_conn.cursor.return_value.__exit__ = mock.Mock(return_value=False)
+            mock_cursor = mock_conn.cursor.return_value
             mock_connect.return_value = mock_conn
 
             with mock.patch("schemachange.session.SnowflakeSession.get_snowflake_identifier_string"):
@@ -1146,6 +1163,7 @@ class TestSnowflakeSession:
                     logger=logger,
                 )
 
+                mock_cursor.reset_mock()
                 # Malicious payload in description (derived from filename in real usage)
                 injection_payload = "x'; DROP TABLE important_data; --"
 
@@ -1183,7 +1201,7 @@ class TestSnowflakeSession:
         change_history_table = ChangeHistoryTable()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = "test_role"
@@ -1240,7 +1258,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = "test_role"
@@ -1277,7 +1295,7 @@ class TestSnowflakeSession:
         logger = structlog.testing.CapturingLogger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
-            mock_conn = mock.Mock()
+            mock_conn = mock_connection()
             mock_conn.account = "test_account"
             mock_conn.user = "test_user"
             mock_conn.role = "test_role"
