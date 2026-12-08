@@ -6,8 +6,9 @@ import os
 import re
 import sys
 import warnings
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, overload
+from typing import Any, TypeAlias, overload
 
 import jinja2
 import jinja2.ext
@@ -27,6 +28,8 @@ from schemachange.config.ChecksumChangedAction import ChecksumChangedAction
 from schemachange.JinjaEnvVar import JinjaEnvVar
 
 logger = structlog.getLogger(__name__)
+
+ConfigValue: TypeAlias = str | dict[str, Any]
 
 snowflake_identifier_pattern = re.compile(r"^[\w]+$")
 
@@ -56,7 +59,7 @@ def get_snowflake_identifier_string(input_value: str | None, input_type: str) ->
 
 
 def get_config_secrets(
-    config_vars: dict[str, dict | str] | None,
+    config_vars: Mapping[str, ConfigValue] | None,
     auth_secrets: dict[str, str] | None = None,
 ) -> set[str]:
     """Extracts all secret values from the vars attributes in config and authentication parameters
@@ -84,7 +87,7 @@ def get_config_secrets(
     """
 
     def inner_extract_dictionary_secrets(
-        dictionary: dict[str, dict | str] | None,
+        dictionary: Mapping[str, ConfigValue] | None,
         child_of_secrets: bool = False,
     ) -> set[str]:
         """Considers any key with the word secret in the name as a secret or

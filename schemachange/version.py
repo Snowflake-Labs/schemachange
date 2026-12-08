@@ -8,6 +8,7 @@ semantic versioning, timestamp-based versions, and other common versioning schem
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 
 def alphanum_convert(text: str):
@@ -41,7 +42,7 @@ def sorted_alphanumeric(data):
     return sorted(data, key=get_alphanum_key)
 
 
-def max_alphanumeric(versions: list[str | int | None]) -> str | int | None:
+def max_alphanumeric(versions: Sequence[str | int | None]) -> str | int | None:
     """
     Find the maximum version from a list using alphanumeric comparison.
 

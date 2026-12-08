@@ -53,7 +53,7 @@ class TestExistingShortForms:
                             "root_folder": "./test-migrations",
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         # Verify root_folder was passed to factory
@@ -75,7 +75,7 @@ class TestExistingShortForms:
                             "modules_folder": "./test-modules",
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -96,7 +96,7 @@ class TestExistingShortForms:
                             "change_history_table": "DB.SCHEMA.TABLE",
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -117,7 +117,7 @@ class TestExistingShortForms:
                             "autocommit": True,
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -142,7 +142,7 @@ class TestNewCapitalShortForms:
                             "connection_name": None,
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -163,7 +163,7 @@ class TestNewCapitalShortForms:
                             "log_level": logging.DEBUG,
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -184,7 +184,7 @@ class TestNewCapitalShortForms:
                             "query_tag": "my-deployment",
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -204,7 +204,7 @@ class TestNewCapitalShortForms:
                             "connection_name": "production",
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -229,7 +229,7 @@ class TestSnowflakeShortForms:
                             "snowflake_account": "myaccount.us-east-1",
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -250,7 +250,7 @@ class TestSnowflakeShortForms:
                             "snowflake_user": "testuser",
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -271,7 +271,7 @@ class TestSnowflakeShortForms:
                             "snowflake_role": "DEPLOY_ROLE",
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -292,7 +292,7 @@ class TestSnowflakeShortForms:
                             "snowflake_warehouse": "COMPUTE_WH",
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -313,7 +313,7 @@ class TestSnowflakeShortForms:
                             "snowflake_database": "TEST_DB",
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -334,7 +334,7 @@ class TestSnowflakeShortForms:
                             "snowflake_schema": "PUBLIC",
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -383,7 +383,7 @@ class TestShortFormCombinations:
                             "autocommit": True,
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -432,7 +432,7 @@ class TestShortFormCombinations:
                             "snowflake_schema": "PUBLIC",
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -479,7 +479,7 @@ class TestShortFormCombinations:
                             "query_tag": "prod-deployment",
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -530,7 +530,7 @@ class TestShortFormsWithLongForms:
                             "snowflake_warehouse": "WH",
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs
@@ -575,7 +575,7 @@ class TestBackwardCompatibility:
                             "log_level": logging.DEBUG,
                         }
 
-                        logger = structlog.testing.CapturingLogger()
+                        logger = structlog.get_logger()
                         get_merged_config(logger=logger)
 
                         factory_kwargs = mock_factory.call_args.kwargs

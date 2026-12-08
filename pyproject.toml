@@ -68,7 +68,7 @@ line-length = 120
 target-version = "py310"
 
 [tool.pyright]
-include = ["schemachange"]
+include = ["schemachange", "tests"]
 pythonVersion = "3.10"
 typeCheckingMode = "basic"
 

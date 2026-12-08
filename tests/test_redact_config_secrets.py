@@ -739,7 +739,9 @@ class TestGetRedactConfigSecretsProcessor:
         redact_config_secrets_processor = get_redact_config_secrets_processor(config_secrets=secrets)
 
         # noinspection PyTypeChecker
-        result = redact_config_secrets_processor(None, "info", {"event": "event text", "level": "info", **extra_kwargs})
+        result = redact_config_secrets_processor(
+            structlog.PrintLogger(), "info", {"event": "event text", "level": "info", **extra_kwargs}
+        )
 
         assert result == {"event": "event text", "level": "info", **expected}
 
@@ -761,6 +763,8 @@ class TestGetRedactConfigSecretsProcessor:
 
         with pytest.warns(UserWarning) as e:
             # noinspection PyTypeChecker
-            redact_config_secrets_processor(None, "info", {"event": "event text", "level": "info", **extra_kwargs})
+            redact_config_secrets_processor(
+                structlog.PrintLogger(), "info", {"event": "event text", "level": "info", **extra_kwargs}
+            )
 
         assert expected_warning in str(e[0].message)

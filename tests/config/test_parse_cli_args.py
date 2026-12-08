@@ -31,9 +31,9 @@ def test_parse_args_defaults():
 
 def test_parse_args_deploy_names():
     args: list[str] = ["deploy"]
-    expected: dict[str, str | int] = {}
+    expected: dict[str, str | int | dict[str, str]] = {}
 
-    valued_test_args: list[tuple[str, str, str]] = [
+    valued_test_args: list[tuple[str, str, str | dict[str, str]]] = [
         ("--config-folder", "some_config_folder_name", "some_config_folder_name"),
         ("--config-file-name", "some_config_file_name", "some_config_file_name"),
         ("--root-folder", "some_root_folder_name", "some_root_folder_name"),
@@ -151,9 +151,9 @@ def test_parse_args_verbose_deprecation():
 def test_parse_args_new_prefixed_long_forms():
     """Test new --schemachange-* prefixed arguments work correctly"""
     args: list[str] = ["deploy"]
-    expected: dict[str, str | int] = {}
+    expected: dict[str, str | int | dict[str, str]] = {}
 
-    valued_test_args: list[tuple[str, str, str]] = [
+    valued_test_args: list[tuple[str, str, str | dict[str, str]]] = [
         ("--schemachange-root-folder", "some_root_folder", "some_root_folder"),
         ("--schemachange-modules-folder", "some_modules_folder", "some_modules_folder"),
         ("--schemachange-vars", json.dumps({"var1": "value1"}), {"var1": "value1"}),
@@ -192,9 +192,9 @@ def test_parse_args_new_prefixed_long_forms():
 def test_parse_args_new_capital_short_forms():
     """Test new capital letter short forms (-V, -L, -Q, -C) work correctly"""
     args: list[str] = ["deploy"]
-    expected: dict[str, str | int] = {}
+    expected: dict[str, str | int | dict[str, str]] = {}
 
-    valued_test_args: list[tuple[str, str, str, str]] = [
+    valued_test_args: list[tuple[str, str, str, str | int | dict[str, str]]] = [
         ("-V", "config_vars", json.dumps({"var1": "value1"}), {"var1": "value1"}),
         ("-L", "log_level", "DEBUG", logging.DEBUG),
         ("-Q", "query_tag", "my_tag", "my_tag"),

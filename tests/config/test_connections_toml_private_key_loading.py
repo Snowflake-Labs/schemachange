@@ -22,7 +22,9 @@ from unittest.mock import patch
 
 import structlog
 
+from schemachange.config.DeployConfig import DeployConfig
 from schemachange.config.get_merged_config import get_merged_config
+from schemachange.config.VerifyConfig import VerifyConfig
 
 
 class TestConnectionsTomlPrivateKeyLoading:
@@ -75,6 +77,7 @@ private_key_file_pwd = "SECRET_PASSPHRASE_FROM_TOML"
         with patch.object(sys, "argv", test_args):
             # Load the merged config
             config = get_merged_config(logger=logger)
+        assert isinstance(config, DeployConfig)
 
         # CRITICAL ASSERTIONS: Verify the passphrase made it through
         assert hasattr(config, "snowflake_private_key_file_pwd"), (
@@ -134,6 +137,7 @@ private_key_file_pwd = "my_passphrase"
 
         with patch.object(sys, "argv", test_args):
             config = get_merged_config(logger=logger)
+        assert isinstance(config, DeployConfig)
 
         # Verify private_key_file made it through
         assert hasattr(config, "snowflake_private_key_file"), "Config should have snowflake_private_key_file attribute"
@@ -192,6 +196,7 @@ private_key_passphrase = "LEGACY_PASSPHRASE"
 
         with patch.object(sys, "argv", test_args):
             config = get_merged_config(logger=logger)
+        assert isinstance(config, DeployConfig)
 
         # Legacy parameter should be mapped to the new internal name
         assert hasattr(config, "snowflake_private_key_passphrase"), (
@@ -252,6 +257,7 @@ private_key_file_pwd = "NEW_PASSPHRASE"
 
         with patch.object(sys, "argv", test_args):
             config = get_merged_config(logger=logger)
+        assert isinstance(config, DeployConfig)
 
         session_kwargs = config.get_session_kwargs()
 
@@ -309,6 +315,7 @@ private_key_file_pwd = "SHARED_SECRET_PASSPHRASE"
 
         with patch.object(sys, "argv", verify_args):
             verify_config = get_merged_config(logger=logger)
+        assert isinstance(verify_config, VerifyConfig)
 
         # Test DEPLOY command
         deploy_args = [
@@ -322,6 +329,7 @@ private_key_file_pwd = "SHARED_SECRET_PASSPHRASE"
 
         with patch.object(sys, "argv", deploy_args):
             deploy_config = get_merged_config(logger=logger)
+        assert isinstance(deploy_config, DeployConfig)
 
         # Get session kwargs from both
         verify_kwargs = verify_config.get_session_kwargs()
@@ -390,6 +398,7 @@ private_key_file_pwd = "my_passphrase"
 
         with patch.object(sys, "argv", test_args):
             config = get_merged_config(logger=logger)
+        assert isinstance(config, DeployConfig)
 
         # CRITICAL: These should be in the MAIN config attributes, not additional_snowflake_params
         assert hasattr(config, "snowflake_private_key_file"), (

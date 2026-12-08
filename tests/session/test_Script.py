@@ -478,6 +478,7 @@ class TestCLIScriptFactory:
     def test_cli_script_factory(self, file_path: Path, expected_type, expected_format: str):
         result = cli_script_factory(file_path)
         assert isinstance(result, expected_type)
+        assert result is not None
         assert result.format == expected_format
 
     @pytest.mark.parametrize(
