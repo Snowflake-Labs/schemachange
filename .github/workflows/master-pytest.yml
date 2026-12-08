@@ -59,6 +59,8 @@ jobs:
         run: uv pip install "snowflake-connector-python${{ matrix.connector-version }}"
       - name: Lint with ruff
         run: uv run --no-sync ruff check . --output-format=github
+      - name: Type check with pyright
+        run: uv run --no-sync pre-commit run pyright --all-files
       - name: Format check with ruff
         run: uv run --no-sync ruff format --check .
       - name: Test with pytest

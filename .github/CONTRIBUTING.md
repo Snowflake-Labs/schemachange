@@ -77,10 +77,11 @@ We're a small team (~1 hour/month maintenance), so we appreciate your patience!
 We use `ruff` for linting and formatting. Install pre-commit hooks to have these run automatically on every commit:
 
 ```bash
+uv sync --all-extras
 uv run pre-commit install
 ```
 
-The hooks handle: trailing whitespace, YAML/TOML validation, merge conflict detection, Python syntax upgrades (`pyupgrade`), and `ruff` linting and formatting. You won't need to run `ruff` manually if pre-commit is installed.
+The hooks handle: trailing whitespace, YAML/TOML validation, merge conflict detection, Python syntax upgrades (`pyupgrade`), `ruff` linting and formatting, and `pyright` type checking.
 
 > **Note:** This repository relies on [GitHub Secret Scanning](https://docs.github.com/en/code-security/secret-scanning/about-secret-scanning) to detect accidentally committed credentials. No local setup required — it runs automatically on every push.
 
