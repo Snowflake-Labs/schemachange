@@ -36,7 +36,7 @@ class ChangeHistoryTable:
         return f"{self.database_name}.{self.schema_name}"
 
     @classmethod
-    def from_str(cls, table_str: str):
+    def from_str(cls, table_str: str | None):
         database_name = cls._default_database_name
         schema_name = cls._default_schema_name
         table_name = cls._default_table_name

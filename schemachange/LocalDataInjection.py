@@ -44,7 +44,7 @@ class LocalDataInjection(jinja2.ext.Extension):
         as_dict: bool = False,
         delimiter: str = ",",
         encoding: str = "utf-8",
-    ) -> list[tuple | dict[str, Any]]:
+    ) -> list[tuple] | list[dict[str, Any]]:
         """
         Loads data from a CSV file and returns it as a list of tuples or dictionaries.
 

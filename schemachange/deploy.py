@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+from typing import cast
 
 import structlog
+from structlog.typing import FilteringBoundLogger
 
 from schemachange.ChecksumChangedError import ChecksumChangedError
 from schemachange.cli_script_executor import execute_cli_script
@@ -14,10 +16,13 @@ from schemachange.session.Script import get_all_scripts_recursively
 from schemachange.session.SnowflakeSession import SnowflakeSession
 from schemachange.version import get_alphanum_key, sorted_alphanumeric
 
-logger = structlog.getLogger(__name__)
+logger = cast(FilteringBoundLogger, structlog.getLogger(__name__))
 
 
 def deploy(config: DeployConfig, session: SnowflakeSession):
+    if session.change_history_table is None:
+        raise ValueError("change_history_table is required for deployment operations")
+
     logger.info(
         "Starting deploy",
         dry_run=config.dry_run,
@@ -45,6 +50,7 @@ def deploy(config: DeployConfig, session: SnowflakeSession):
         create_change_history_table=config.create_change_history_table,
         dry_run=config.dry_run,
     )
+    versioned_scripts = versioned_scripts or {}
 
     max_published_version = get_alphanum_key(max_published_version)
 
@@ -88,15 +94,18 @@ def deploy(config: DeployConfig, session: SnowflakeSession):
 
             # First check: Has this script already been applied?
             if script_metadata is not None:
+                if "checksum" not in script_metadata:
+                    raise ValueError(f"Missing checksum metadata for script {script.name}")
+                script_checksum = script_metadata["checksum"]
                 script_log.debug(
                     "Script has already been applied",
                     max_published_version=max_published_version,
                 )
-                if script_metadata["checksum"] != checksum_current:
+                if script_checksum != checksum_current:
                     if config.checksum_changed_action == ChecksumChangedAction.ERROR:
                         raise ChecksumChangedError(
                             script_name=script.name,
-                            expected_checksum=script_metadata["checksum"],
+                            expected_checksum=script_checksum,
                             current_checksum=checksum_current,
                         )
                     elif config.checksum_changed_action == ChecksumChangedAction.EXECUTE:

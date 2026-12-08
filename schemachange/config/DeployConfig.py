@@ -85,7 +85,7 @@ class DeployConfig(BaseConfig):
         if "connections_file_path" in kwargs and kwargs["connections_file_path"] is not None:
             kwargs["connections_file_path"] = Path(kwargs["connections_file_path"]).expanduser()
 
-        change_history_table = ChangeHistoryTable.from_str(table_str=change_history_table)
+        change_history_table_config = ChangeHistoryTable.from_str(table_str=change_history_table)
 
         # Collect authentication secrets for redaction (issue #401 fix)
         # These must be collected before calling super().factory() which calls get_config_secrets()
@@ -95,7 +95,7 @@ class DeployConfig(BaseConfig):
         return super().factory(
             subcommand="deploy",
             config_file_path=config_file_path,
-            change_history_table=change_history_table,
+            change_history_table=change_history_table_config,
             checksum_changed_action=checksum_changed_action,
             **kwargs,
         )

@@ -7,7 +7,7 @@ import re
 import sys
 import warnings
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 import jinja2
 import jinja2.ext
@@ -31,7 +31,15 @@ logger = structlog.getLogger(__name__)
 snowflake_identifier_pattern = re.compile(r"^[\w]+$")
 
 
-def get_snowflake_identifier_string(input_value: str, input_type: str) -> str | None:
+@overload
+def get_snowflake_identifier_string(input_value: None, input_type: str) -> None: ...
+
+
+@overload
+def get_snowflake_identifier_string(input_value: str, input_type: str) -> str: ...
+
+
+def get_snowflake_identifier_string(input_value: str | None, input_type: str) -> str | None:
     # Words with alphanumeric characters and underscores only.
     if input_value is None:
         return None
@@ -159,7 +167,7 @@ def validate_file_path(file_path: Path | str | None) -> Path | None:
     return file_path
 
 
-def validate_connections_file_permissions(file_path: Path) -> None:
+def validate_connections_file_permissions(file_path: Path | None) -> None:
     """
     Validate that connections.toml file has secure permissions.
 
