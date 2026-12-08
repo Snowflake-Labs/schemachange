@@ -93,6 +93,27 @@ class TestOutOfOrderDeployLogic:
     @mock.patch("pathlib.Path.is_dir", return_value=True)
     @mock.patch("schemachange.deploy.get_all_scripts_recursively")
     @mock.patch("schemachange.deploy.JinjaTemplateProcessor")
+    @pytest.mark.parametrize("content", ["SELECT 'a;--b'; -- trailing comment", "BEGIN RETURN 1; END;"])
+    def test_deploy_sends_rendered_sql_unchanged(
+        self, mock_jinja, mock_get_scripts, _, mock_session, mock_config_base, content
+    ):
+        script, _ = self._create_mock_script("v1__test.sql", "1", content)
+        mock_get_scripts.return_value = {script.name: script}
+        mock_jinja.return_value.render.return_value = content
+        mock_session.get_script_metadata.return_value = ({}, {}, None)
+        config = DeployConfig.factory(**mock_config_base)
+
+        deploy(config, mock_session)
+
+        assert mock_session.apply_change_script.call_args.kwargs["script_content"] == content
+        assert (
+            mock_session.apply_change_script.call_args.kwargs["checksum"]
+            == hashlib.sha224(content.removesuffix(";").encode()).hexdigest()
+        )
+
+    @mock.patch("pathlib.Path.is_dir", return_value=True)
+    @mock.patch("schemachange.deploy.get_all_scripts_recursively")
+    @mock.patch("schemachange.deploy.JinjaTemplateProcessor")
     def test_out_of_order_disabled_skips_older_unapplied_scripts(
         self, mock_jinja, mock_get_scripts, _, mock_session, mock_config_base
     ):
@@ -301,7 +322,7 @@ class TestOutOfOrderDeployLogic:
             "v1.0.3__feature_b.sql": content_v103,
             "v1.0.4__feature_c.sql": content_v104,
         }
-        mock_processor.render.side_effect = lambda path, _: content_map.get(path, "SELECT 1;")
+        mock_processor.render.side_effect = lambda path, _, **kwargs: content_map.get(path, "SELECT 1;")
         mock_processor.relpath.side_effect = lambda path: path.name
         mock_jinja.return_value = mock_processor
 

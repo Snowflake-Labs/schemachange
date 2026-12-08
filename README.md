@@ -411,10 +411,12 @@ your change scripts.
 
 Within change scripts, be aware of:
 
-- **Tasks with multi-statement bodies**: As of v4.4.0, `BEGIN...END` blocks work natively without workarounds. For older versions, use `EXECUTE IMMEDIATE $$...$$;` or call a stored procedure. Note: `$$` delimiters are still supported and backward compatible.
+- **SQL execution**: Scripts are submitted to Snowflake as multi-statement requests, so Snowflake determines statement boundaries. A warehouse must be available.
+- **File transfers**: Snowflake does not support `PUT` and `GET` in multi-statement requests; run those commands separately.
 - **UTF-8 BOM characters**: Automatically stripped by schemachange (fixed in 4.2.0)
-- **Trailing comments**: When a comment follows the final `;` (on the same line or on new lines), schemachange automatically appends `SELECT 1;` to prevent "Empty SQL Statement" errors
-- **Snowflake Scripting blocks**: As of v4.4.0, schemachange includes a BEGIN/END-aware SQL splitter that correctly handles semicolons inside block structures. The `$$...$$` workaround is no longer required but remains supported.
+- **Trailing comments**: Rendered SQL, including trailing comments, is sent to Snowflake without adding extra statements.
+- **Snowflake Scripting blocks**: If an anonymous `BEGIN...END` block fails to parse, wrap it in `EXECUTE IMMEDIATE $$...$$;`. See [Snowflake's guidance](https://docs.snowflake.com/en/developer-guide/snowflake-scripting/running-examples).
+- **Transactions**: With autocommit disabled, schemachange commits after each script and rolls back on errors. Snowflake DDL implicitly commits and cannot be rolled back; earlier committed changes may remain after a failure.
 
 For detailed troubleshooting and solutions, see [TROUBLESHOOTING.md](https://github.com/Snowflake-Labs/schemachange/blob/master/TROUBLESHOOTING.md)
 

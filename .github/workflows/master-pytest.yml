@@ -111,6 +111,11 @@ jobs:
           uv run schemachange verify \
             --config-folder ./demo \
             --config-file-name schemachange-config-setup.yml
+      - name: Test server-side SQL execution
+        if: matrix.scenario-name == 'basics_demo' && matrix.python-version == '3.13'
+        env:
+          SCHEMACHANGE_SNOWFLAKE_INTEGRATION: "1"
+        run: uv run --no-sync pytest tests/integration/test_server_side_execution.py
       - name: Test Schemachange on ${{ matrix.os }} targeting ${{ env.SNOWFLAKE_DATABASE }}.${{ env.MY_TARGET_SCHEMA }} schema
         run: |
           echo "Current Directory: ${PWD}"

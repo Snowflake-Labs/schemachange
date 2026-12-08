@@ -19,7 +19,6 @@ from schemachange.session.Script import (
     VersionedCLIScript,
     VersionedScript,
 )
-from schemachange.sql_splitter import split_sql_statements
 from schemachange.version import max_alphanumeric
 
 
@@ -191,9 +190,10 @@ class SnowflakeSession:
             self.logger.debug("Setting session schema", schema=self.schema)
 
         if use_commands:
-            query = "\n".join(use_commands)
             try:
-                self.con.execute_string(query)
+                with self.con.cursor() as cursor:
+                    for command in use_commands:
+                        cursor.execute(command)
                 self.logger.debug("Session context initialized successfully")
             except Exception as e:
                 self.logger.error(
@@ -210,25 +210,31 @@ class SnowflakeSession:
                     f"warehouse '{self.warehouse}', database '{self.database}', and schema '{self.schema}'."
                 ) from e
 
-    def execute_snowflake_query(self, query: str, logger: structlog.BoundLogger):
+    def execute_snowflake_query(self, query: str, logger: structlog.BoundLogger, fetch_results: bool = False):
+        """Execute SQL and optionally return a list of rows for each result set."""
         logger.debug(
             "Executing query", query_length=len(query), query_preview=query[:200] + "..." if len(query) > 200 else query
         )
 
         try:
-            statements = split_sql_statements(query)
-            res = []
-            for stmt in statements:
-                # cursor.execute() sends the fragment as-is. connection.execute_string() would
-                # re-split it on every ';' and cut BEGIN...END blocks apart (issue #421).
-                # The cursor stays open: callers iterate the returned cursors for rows.
-                cursor = self.con.cursor()
-                cursor.execute(stmt)
-                res.append(cursor)
+            results = []
+            # Session reset can produce an empty query when no context is configured.
+            if query.strip():
+                with self.con.cursor() as cursor:
+                    # Let Snowflake determine statement boundaries and count.
+                    cursor.execute(query, num_statements=0)
+                    while True:
+                        # nextset() reuses the cursor, so collect rows before advancing.
+                        # Skip materializing results from scripts whose output is unused.
+                        if fetch_results:
+                            results.append(list(cursor))
+                        if cursor.nextset() is None:
+                            break
+            # Snowflake DDL can commit implicitly and cannot be undone by rollback.
             if not self.autocommit:
                 self.con.commit()
-            logger.debug("Query executed", statement_count=len(statements))
-            return res
+            logger.debug("Query executed")
+            return results
 
         except snowflake.connector.errors.ProgrammingError as e:
             # SQL syntax/logic errors
@@ -262,8 +268,7 @@ class SnowflakeSession:
     def _execute_parameterized(self, query: str, params: tuple, logger: structlog.BoundLogger):
         """Execute a single parameterized query with bind variables.
 
-        Unlike execute_snowflake_query (which splits raw SQL with split_sql_statements and
-        runs each fragment with cursor.execute), this method binds values as parameters
+        Unlike execute_snowflake_query, this method binds values as parameters
         to safely pass them without SQL injection risk.
         """
         logger.debug("Executing parameterized query", query_preview=query[:200])
@@ -303,7 +308,7 @@ class SnowflakeSession:
             WHERE TABLE_SCHEMA = REPLACE('{self.change_history_table.schema_name}','\"','')
                 AND TABLE_NAME = REPLACE('{self.change_history_table.table_name}','\"','')
         """
-        results = self.execute_snowflake_query(query=dedent(query), logger=self.logger)
+        results = self.execute_snowflake_query(query=dedent(query), logger=self.logger, fetch_results=True)
 
         # Collect all the results into a list
         change_history_metadata = {}
@@ -323,7 +328,7 @@ class SnowflakeSession:
             FROM {self.change_history_table.database_name}.INFORMATION_SCHEMA.SCHEMATA
             WHERE SCHEMA_NAME = REPLACE('{self.change_history_table.schema_name}','\"','')
         """
-        results = self.execute_snowflake_query(dedent(query), logger=self.logger)
+        results = self.execute_snowflake_query(dedent(query), logger=self.logger, fetch_results=True)
         for cursor in results:
             for row in cursor:
                 return row[0] > 0
@@ -438,7 +443,7 @@ class SnowflakeSession:
         WHERE SCRIPT_TYPE = 'R'
             AND STATUS = 'Success'
         """
-        results = self.execute_snowflake_query(dedent(query), logger=self.logger)
+        results = self.execute_snowflake_query(dedent(query), logger=self.logger, fetch_results=True)
 
         # Collect all the results into a dict
         script_checksums: dict[str, list[str]] = defaultdict(list)
@@ -459,7 +464,7 @@ class SnowflakeSession:
             AND STATUS = 'Success'
         ORDER BY INSTALLED_ON DESC
         """
-        results = self.execute_snowflake_query(dedent(query), logger=self.logger)
+        results = self.execute_snowflake_query(dedent(query), logger=self.logger, fetch_results=True)
 
         # Collect all the results into a dict and track versions
         versioned_scripts: dict[str, dict[str, str | int]] = defaultdict(dict)

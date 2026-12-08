@@ -158,44 +158,16 @@ schemachange verify
 
 ### Error: Tasks or anonymous blocks with `BEGIN...END` fail with EOF or parsing errors
 
-**Cause:** The Snowflake Python connector's `execute_string()` method splits SQL on semicolons **client-side** before sending to Snowflake. This breaks `BEGIN...END` blocks that contain semicolons.
+**Cause:** Some clients, including the Snowflake Python connector's `execute_string()`, split SQL on semicolons client-side. This breaks `BEGIN...END` blocks containing semicolons.
 
 **This affects:**
 - Tasks with `BEGIN...END` blocks
 - Anonymous blocks (Snowflake Scripting)
 - Any SQL containing multi-statement blocks
 
-#### Why This Works in Snowsight/VS Code but Fails in schemachange
-
-| Tool | How it sends SQL | Behavior with BEGIN...END |
-|------|------------------|---------------------------|
-| **Snowsight Worksheets** | Sends entire selected block as ONE statement | ✅ Works - Snowflake parses it as a unit |
-| **VS Code (Snowflake ext)** | Sends entire selected block as ONE statement | ✅ Works - Snowflake parses it as a unit |
-| **schemachange** | Uses `execute_string()` which splits on `;` first | ❌ Fails - splits before Snowflake sees it |
-
-The `execute_string()` method is designed to handle migration scripts with multiple SQL statements (e.g., `CREATE TABLE foo; CREATE TABLE bar;`). It splits on semicolons **before** sending anything to Snowflake, which is useful for batched DDL but breaks Snowflake Scripting blocks.
-
-#### Example that fails
-
-```sql
-CREATE OR REPLACE TASK my_task
-    WAREHOUSE = my_warehouse
-    SCHEDULE = '5 minutes'
-AS
-    BEGIN
-        START TRANSACTION;
-        SELECT * FROM table1;
-        COMMIT;
-    END;
-```
-
-The connector splits this into invalid fragments:
-1. `CREATE OR REPLACE TASK... AS BEGIN START TRANSACTION;`
-2. `SELECT * FROM table1;`
-3. `COMMIT;`
-4. `END;`
-
-Each piece is invalid SQL on its own.
+schemachange submits scripts to Snowflake for server-side parsing rather than using
+`execute_string()`. If a block still fails, check the SQL syntax and consider the
+alternatives below. A warehouse is required for multi-statement requests.
 
 #### Solutions
 
@@ -235,7 +207,7 @@ AS
     $$;
 ```
 
-The `EXECUTE IMMEDIATE` becomes a single statement from schemachange's perspective, and the `$$` delimiters protect the inner block from semicolon splitting.
+The `$$` delimiters make the block a string argument to `EXECUTE IMMEDIATE`.
 
 **Option 3: Call a Stored Procedure (For complex/reusable logic)**
 
@@ -371,7 +343,7 @@ export SNOWFLAKE_PASSWORD="my_password"
 
 **How Schemachange Handles This:**
 - ✅ **Valid SQL**: Passes through unchanged
-- ✅ **Trailing comments after the final `;`** (same line or new lines): Auto-appends `SELECT 1;` for execution only, so the comment is kept and the empty-statement error is avoided
+- ✅ **Trailing comments after the final `;`** (same line or new lines): Sent to Snowflake with the rest of the script
 - ❌ **Comment-only or empty scripts**: Raises clear error with debugging info
 
 **Common Scenarios:**
@@ -413,7 +385,7 @@ export SNOWFLAKE_PASSWORD="my_password"
    - Test locally with same variables to reproduce
    - Check file encoding (UTF-8 without BOM) and line endings
 
-**Note:** Schemachange automatically handles trailing comments after the final `;` (on the same line or on new lines) by appending `SELECT 1;` to prevent "Empty SQL Statement" errors.
+**Note:** Schemachange sends trailing comments to Snowflake as part of the rendered script.
 
 ---
 

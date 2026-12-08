@@ -408,6 +408,7 @@ def test_main_deploy_subcommand_given_arguments_make_sure_arguments_set_on_call(
 ):
     # Mock snowflake connection
     mock_conn = mock.Mock()
+    mock_conn.cursor.return_value = mock.MagicMock()
     mock_conn.account = "test_account"
     mock_conn.user = "test_user"
     mock_conn.role = "test_role"
@@ -483,6 +484,7 @@ def test_main_deploy_config_folder(
 ):
     # Mock snowflake connection
     mock_conn = mock.Mock()
+    mock_conn.cursor.return_value = mock.MagicMock()
     mock_conn.account = "test_account"
     mock_conn.user = "test_user"
     mock_conn.role = "test_role"
@@ -566,6 +568,7 @@ def test_main_deploy_modules_folder(
 ):
     # Mock snowflake connection
     mock_conn = mock.Mock()
+    mock_conn.cursor.return_value = mock.MagicMock()
     mock_conn.account = "test_account"
     mock_conn.user = "test_user"
     mock_conn.role = "test_role"

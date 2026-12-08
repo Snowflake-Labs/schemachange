@@ -3,18 +3,12 @@ from __future__ import annotations
 import json
 import os
 import pathlib
-import re
 
 import pytest
 from jinja2 import DictLoader
 from jinja2.exceptions import UndefinedError
 
 from schemachange.JinjaTemplateProcessor import JinjaTemplateProcessor
-from schemachange.sql_splitter import split_sql_statements
-
-# Appended by prepare_for_execution(). The marker sits on its own line above the no-op so
-# nothing follows the final semicolon (a trailing comment becomes an empty statement).
-NOOP_SUFFIX = "\n-- schemachange: trailing comment fix\nSELECT 1;"
 
 
 @pytest.fixture()
@@ -227,14 +221,12 @@ class TestJinjaTemplateProcessor:
         """Test that SQL with trailing comment AFTER semicolon passes through render() unchanged.
 
         Issue #414: render() should NOT modify content for checksum stability.
-        The trailing comment fix is applied by prepare_for_execution() instead.
         """
         templates = {"test.sql": "CREATE TABLE foo (id INT);\n-- Author: John Doe"}
         processor.override_loader(DictLoader(templates))
 
         result = processor.render("test.sql", None)
 
-        # render() should NOT append SELECT 1; - that's done by prepare_for_execution()
         assert result == "CREATE TABLE foo (id INT);\n-- Author: John Doe"
         assert "schemachange: trailing comment fix" not in result
 
@@ -312,7 +304,6 @@ class TestJinjaTemplateProcessor:
 
         result = processor.render("test.sql", None)
 
-        # render() should NOT modify - prepare_for_execution() handles this
         assert result == "CREATE TABLE bar (id INT);\n/* Metadata\nblock */"
         assert "schemachange: trailing comment fix" not in result
 
@@ -323,7 +314,6 @@ class TestJinjaTemplateProcessor:
 
         result = processor.render("test.sql", None)
 
-        # render() should NOT modify - prepare_for_execution() handles this
         assert result == "SELECT 1;\n-- comment 1\n-- comment 2\n-- comment 3"
         assert "schemachange: trailing comment fix" not in result
 
@@ -423,141 +413,6 @@ class TestJinjaTemplateProcessor:
         assert not result.startswith("\ufeff")
         assert "'\ufeff'" in result  # BOM inside the SQL string should remain
 
-    # ============================================================
-    # prepare_for_execution() tests - issue #414
-    # Two-phase render: render() for checksum, prepare_for_execution() for Snowflake
-    # ============================================================
-
-    def test_prepare_for_execution_appends_select1_for_trailing_comment(self, processor: JinjaTemplateProcessor):
-        """Test that prepare_for_execution() appends SELECT 1; for trailing comments.
-
-        Issue #258, #406: Snowflake's execute_string() sees content after ; as a new
-        statement. If it's only comments, Snowflake strips them and gets empty string.
-
-        Issue #414: This fix is now applied in prepare_for_execution(), not render(),
-        to maintain checksum stability.
-        """
-        content = "CREATE TABLE foo (id INT);\n-- Author: John Doe"
-
-        result = processor.prepare_for_execution(content, "test.sql")
-
-        assert "CREATE TABLE foo (id INT);" in result
-        assert "-- Author: John Doe" in result
-        # The no-op must be the final statement, with nothing after its semicolon.
-        assert result == content + NOOP_SUFFIX
-        assert result.endswith("\nSELECT 1;")
-
-    def test_prepare_for_execution_appends_select1_for_multiline_comment(self, processor: JinjaTemplateProcessor):
-        """Test that prepare_for_execution() handles multi-line block comments."""
-        content = "CREATE TABLE bar (id INT);\n/* Metadata\nblock */"
-
-        result = processor.prepare_for_execution(content, "test.sql")
-
-        assert "CREATE TABLE bar (id INT);" in result
-        assert "/* Metadata\nblock */" in result
-        assert result == content + NOOP_SUFFIX
-        assert result.endswith("\nSELECT 1;")
-
-    def test_prepare_for_execution_appends_select1_for_multiple_trailing_comments(
-        self, processor: JinjaTemplateProcessor
-    ):
-        """Test that prepare_for_execution() handles multiple trailing comments."""
-        content = "SELECT 1;\n-- comment 1\n-- comment 2\n-- comment 3"
-
-        result = processor.prepare_for_execution(content, "test.sql")
-
-        assert "-- comment 1" in result
-        assert result == content + NOOP_SUFFIX
-        assert result.endswith("\nSELECT 1;")
-
-    @pytest.mark.parametrize(
-        "content",
-        [
-            "CREATE TABLE foo (id INT);\n-- Author: John Doe",
-            "CREATE TABLE bar (id INT);\n/* Metadata\nblock */",
-            "SELECT 1;\n-- comment 1\n-- comment 2",
-            "SELECT 1; -- inline comment",
-            "CREATE TABLE baz (id INT); /* inline block */",
-            "SELECT 1; -- inline comment\n-- and one on its own line",
-        ],
-    )
-    def test_prepare_for_execution_leaves_no_comment_only_statement(self, processor: JinjaTemplateProcessor, content):
-        """Regression: the appended no-op must not leave a comment-only statement.
-
-        schemachange splits scripts with split_sql_statements() and sends each piece
-        to Snowflake. A comment-only piece is rejected with "Empty SQL statement"
-        (000900), which is what happened when the no-op carried its own comment.
-        """
-        result = processor.prepare_for_execution(content, "test.sql")
-
-        for statement in split_sql_statements(result):
-            without_comments = re.sub(r"--[^\n]*", "", statement)
-            without_comments = re.sub(r"/\*.*?\*/", "", without_comments, flags=re.DOTALL)
-            assert without_comments.strip(), f"comment-only statement would be sent to Snowflake: {statement!r}"
-
-    @pytest.mark.parametrize(
-        "content",
-        [
-            "SELECT 1; -- inline comment",
-            "CREATE TABLE baz (id INT); /* inline block */",
-            "SELECT 1;   -- spaced inline comment",
-        ],
-    )
-    def test_prepare_for_execution_appends_select1_for_same_line_comment(
-        self, processor: JinjaTemplateProcessor, content
-    ):
-        """Regression: a comment on the same line as the final ; is also a comment-only tail.
-
-        This worked before the BEGIN/END-aware splitter (the whole script was sent to
-        execute_string) but the splitter emits the tail as its own statement, which
-        Snowflake rejects with 000900. The comment is kept and rides with the no-op.
-        """
-        result = processor.prepare_for_execution(content, "test.sql")
-
-        assert result == content + NOOP_SUFFIX
-        assert result.startswith(content)  # nothing removed or reordered
-
-    def test_prepare_for_execution_same_line_comment_checksum_stable(self, processor: JinjaTemplateProcessor):
-        """The same-line fix is execution-only: render() output (the checksum input) is unchanged."""
-        templates = {"test.sql": "SELECT 1; -- inline comment"}
-        processor.override_loader(DictLoader(templates))
-
-        rendered = processor.render("test.sql", {})
-
-        assert rendered == "SELECT 1; -- inline comment"
-        assert "schemachange: trailing comment fix" not in rendered
-
-    def test_prepare_for_execution_unchanged_for_no_trailing_content(self, processor: JinjaTemplateProcessor):
-        """Test that prepare_for_execution() doesn't modify SQL ending with just semicolon."""
-        content = "CREATE TABLE foo (id INT);"
-
-        result = processor.prepare_for_execution(content, "test.sql")
-
-        assert result == "CREATE TABLE foo (id INT);"
-        assert "SELECT 1; -- schemachange" not in result
-
-    def test_prepare_for_execution_skips_cli_scripts(self, processor: JinjaTemplateProcessor):
-        """Test that prepare_for_execution() doesn't modify CLI scripts."""
-        content = "steps:\n  - command: echo hello"
-
-        result = processor.prepare_for_execution(content, "test.cli.yml")
-
-        assert result == content
-        assert "SELECT 1;" not in result
-
-    def test_prepare_for_execution_handles_semicolon_in_comment(self, processor: JinjaTemplateProcessor):
-        """Test that semicolons inside comments are correctly ignored."""
-        content = """CREATE TABLE foo (id INT);
--- This comment mentions SELECT 1; but it's in a comment
--- Another comment with semicolon; here"""
-
-        result = processor.prepare_for_execution(content, "test.sql")
-
-        # The real last semicolon is after "CREATE TABLE foo (id INT)"
-        # The trailing comments should trigger SELECT 1; append
-        assert result == content + NOOP_SUFFIX
-        assert result.endswith("\nSELECT 1;")
-
     def test_two_phase_render_checksum_stability(self, processor: JinjaTemplateProcessor):
         """Test that render() output is stable for checksum computation.
 
@@ -573,12 +428,7 @@ class TestJinjaTemplateProcessor:
         assert rendered == "SELECT 1;\n-- trailing comment"
         assert "schemachange" not in rendered
 
-        # prepare_for_execution() should add the fix
-        executable = processor.prepare_for_execution(rendered, "test.sql")
-        assert executable == rendered + NOOP_SUFFIX
-        assert executable.endswith("\nSELECT 1;")
-
-        # Checksum should be computed on rendered content, not executable
+        # Checksum remains based on the rendered content.
         import hashlib
 
         checksum = hashlib.sha224(rendered.encode()).hexdigest()
@@ -610,6 +460,12 @@ class TestJinjaTemplateProcessor:
             assert actual == expected_checksum, (
                 f"Checksum changed for '{sql}': got {actual}, expected {expected_checksum}"
             )
+
+    def test_render_can_preserve_final_semicolon_for_execution(self, processor: JinjaTemplateProcessor):
+        processor.override_loader(DictLoader({"test.sql": "BEGIN RETURN 1; END;"}))
+
+        assert processor.render("test.sql", {}) == "BEGIN RETURN 1; END"
+        assert processor.render("test.sql", {}, preserve_final_semicolon=True) == "BEGIN RETURN 1; END;"
 
     @pytest.mark.parametrize(
         "sql,expected,semicolon_count",
