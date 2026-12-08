@@ -14,7 +14,7 @@ class RenderConfig(BaseConfig):
     subcommand: Literal["render"] = "render"
 
     @classmethod
-    def factory(
+    def factory(  # pyright: ignore[reportIncompatibleMethodOverride]
         cls,
         script_path: Path | str,
         **kwargs,

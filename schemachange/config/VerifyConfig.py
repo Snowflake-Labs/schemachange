@@ -48,7 +48,7 @@ class VerifyConfig(BaseConfig):
     additional_snowflake_params: dict | None = None  # Parameters from YAML v2 or generic SNOWFLAKE_* env vars
 
     @classmethod
-    def factory(
+    def factory(  # pyright: ignore[reportIncompatibleMethodOverride]
         cls,
         config_file_path: Path,
         **kwargs,

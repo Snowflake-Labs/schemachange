@@ -264,6 +264,7 @@ class TestExecuteCLIStep:
             result = execute_cli_step(step, 0, mock_script, dry_run=False, log=mock_logger)
 
         mock_run.assert_called_once()
+        assert result is not None
         assert result.returncode == 0
 
     def test_failed_execution_raises_error(self, mock_script, mock_logger):

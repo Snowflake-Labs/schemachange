@@ -204,7 +204,7 @@ def test_get_merged_config_inheritance(
     """
     mock_parse_cli_args.return_value = {**cli_kwargs}
     mock_get_yaml_config_kwargs.return_value = {**yaml_kwargs}
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     # Clear environment variables to prevent leakage from GitHub Actions
     with mock.patch.dict(os.environ, {}, clear=True):
@@ -226,7 +226,7 @@ def test_invalid_config_folder(mock_parse_cli_args, _):
         **default_cli_kwargs,
     }
     mock_parse_cli_args.return_value = {**cli_kwargs}
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     # Clear environment variables to prevent leakage from GitHub Actions
     with mock.patch.dict(os.environ, {}, clear=True):
@@ -650,7 +650,7 @@ def test_integration_get_merged_config_inheritance(
     cli_args,
     expected,
 ):
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     def is_file_mock(path_self):
         return "missing-connections.toml" not in str(path_self)
@@ -835,7 +835,7 @@ def test_priority_env_overrides_yaml(
     mock_parse_cli_args.return_value = cli_kwargs
     mock_get_yaml_config_kwargs.return_value = yaml_kwargs
 
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     with mock.patch.dict(os.environ, env_vars, clear=True):
         # noinspection PyTypeChecker
@@ -1013,7 +1013,7 @@ def test_priority_cli_overrides_env_overrides_yaml(
     mock_parse_cli_args.return_value = cli_kwargs
     mock_get_yaml_config_kwargs.return_value = yaml_kwargs
 
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     with mock.patch.dict(os.environ, env_vars, clear=True):
         # noinspection PyTypeChecker
@@ -1103,7 +1103,7 @@ def test_priority_env_authentication_parameters(
     mock_parse_cli_args.return_value = cli_kwargs
     mock_get_yaml_config_kwargs.return_value = {}
 
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     with mock.patch.dict(os.environ, env_vars, clear=True):
         # noinspection PyTypeChecker
@@ -1172,7 +1172,7 @@ def test_priority_env_edge_cases(
     mock_parse_cli_args.return_value = cli_kwargs
     mock_get_yaml_config_kwargs.return_value = yaml_kwargs
 
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     with mock.patch.dict(os.environ, env_vars, clear=True):
         # noinspection PyTypeChecker
@@ -1301,7 +1301,7 @@ def test_priority_all_four_layers(
     mock_parse_cli_args.return_value = cli_kwargs
     mock_get_yaml_config_kwargs.return_value = yaml_kwargs
 
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     def is_file_mock(path_self):
         return "missing-connections.toml" not in str(path_self)
@@ -1428,7 +1428,7 @@ def test_additional_snowflake_params(
     mock_parse_cli_args.return_value = cli_kwargs
     mock_get_yaml_config_kwargs.return_value = yaml_kwargs
 
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     with mock.patch.dict(os.environ, env_vars, clear=True):
         # noinspection PyTypeChecker
@@ -1522,7 +1522,7 @@ def test_additional_snowflake_params_precedence(
     mock_parse_cli_args.return_value = cli_kwargs
     mock_get_yaml_config_kwargs.return_value = yaml_kwargs
 
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     with mock.patch.dict(os.environ, env_vars, clear=True):
         # noinspection PyTypeChecker
@@ -1680,7 +1680,7 @@ def test_config_vars_merging(
     mock_parse_cli_args.return_value = cli_kwargs
     mock_get_yaml_config_kwargs.return_value = yaml_kwargs
 
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     with mock.patch.dict(os.environ, env_vars, clear=True):
         # noinspection PyTypeChecker
@@ -1726,7 +1726,7 @@ def test_config_vars_invalid_json(
     mock_parse_cli_args.return_value = {**default_cli_kwargs}
     mock_get_yaml_config_kwargs.return_value = {}
 
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     with pytest.raises(ValueError) as exc_info:
         with mock.patch.dict(os.environ, env_vars, clear=True):

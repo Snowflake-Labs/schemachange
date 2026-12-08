@@ -11,7 +11,7 @@ from schemachange.session.SnowflakeSession import SnowflakeSession
 def test_session_parameters_merged_with_schemachange_query_tag():
     """Test that already-merged session parameters are passed to connect with schemachange QUERY_TAG appended"""
     change_history_table = ChangeHistoryTable()
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     with mock.patch("snowflake.connector.connect") as mock_connect:
         mock_con = mock.MagicMock()
@@ -60,7 +60,7 @@ def test_session_parameters_merged_with_schemachange_query_tag():
 def test_session_parameters_with_connections_toml():
     """Test that session parameters work correctly when using connections.toml"""
     change_history_table = ChangeHistoryTable()
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     with mock.patch("snowflake.connector.connect") as mock_connect:
         mock_con = mock.MagicMock()
@@ -99,7 +99,7 @@ def test_session_parameters_with_connections_toml():
 def test_session_parameters_without_query_tag():
     """Test that schemachange QUERY_TAG is set when no QUERY_TAG in session_parameters"""
     change_history_table = ChangeHistoryTable()
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     with mock.patch("snowflake.connector.connect") as mock_connect:
         mock_con = mock.MagicMock()
@@ -136,7 +136,7 @@ def test_session_parameters_without_query_tag():
 def test_session_parameters_empty():
     """Test behavior when no session parameters provided"""
     change_history_table = ChangeHistoryTable()
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     with mock.patch("snowflake.connector.connect") as mock_connect:
         mock_con = mock.MagicMock()
@@ -167,7 +167,7 @@ def test_session_parameters_empty():
 def test_session_parameters_query_tag_only():
     """Test that query_tag parameter is incorporated into QUERY_TAG"""
     change_history_table = ChangeHistoryTable()
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     with mock.patch("snowflake.connector.connect") as mock_connect:
         mock_con = mock.MagicMock()

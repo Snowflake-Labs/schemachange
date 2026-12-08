@@ -4,9 +4,10 @@ import hashlib
 import time
 from collections import defaultdict
 from textwrap import dedent, indent
+from typing import TypedDict, cast
 
 import snowflake.connector
-import structlog
+from structlog.typing import FilteringBoundLogger
 
 from schemachange.config.ChangeHistoryTable import ChangeHistoryTable
 from schemachange.config.utils import get_snowflake_identifier_string
@@ -23,8 +24,14 @@ from schemachange.sql_splitter import split_sql_statements
 from schemachange.version import max_alphanumeric
 
 
+class VersionedScriptMetadata(TypedDict, total=False):
+    version: str | int | None
+    script: str
+    checksum: str
+
+
 class SnowflakeSession:
-    account: str
+    account: str | None
     user: str | None
     role: str | None
     warehouse: str | None
@@ -32,7 +39,7 @@ class SnowflakeSession:
     schema: str | None
     autocommit: bool
     change_history_table: ChangeHistoryTable | None
-    logger: structlog.BoundLogger
+    logger: FilteringBoundLogger
     session_parameters: dict[str, str]
     conn: snowflake.connector.SnowflakeConnection
 
@@ -44,7 +51,7 @@ class SnowflakeSession:
         self,
         schemachange_version: str,
         application: str,
-        logger: structlog.BoundLogger,
+        logger: FilteringBoundLogger,
         change_history_table: ChangeHistoryTable | None = None,
         # NOTE: connection_name and connections_file_path are no longer passed here
         # All parameters from connections.toml are merged in get_merged_config.py before creating SnowflakeSession
@@ -210,7 +217,7 @@ class SnowflakeSession:
                     f"warehouse '{self.warehouse}', database '{self.database}', and schema '{self.schema}'."
                 ) from e
 
-    def execute_snowflake_query(self, query: str, logger: structlog.BoundLogger):
+    def execute_snowflake_query(self, query: str, logger: FilteringBoundLogger):
         logger.debug(
             "Executing query", query_length=len(query), query_preview=query[:200] + "..." if len(query) > 200 else query
         )
@@ -259,7 +266,7 @@ class SnowflakeSession:
                 self.con.rollback()
             raise
 
-    def _execute_parameterized(self, query: str, params: tuple, logger: structlog.BoundLogger):
+    def _execute_parameterized(self, query: str, params: tuple, logger: FilteringBoundLogger):
         """Execute a single parameterized query with bind variables.
 
         Unlike execute_snowflake_query (which splits raw SQL with split_sql_statements and
@@ -327,6 +334,7 @@ class SnowflakeSession:
         for cursor in results:
             for row in cursor:
                 return row[0] > 0
+        return False
 
     def create_change_history_schema(self, dry_run: bool) -> None:
         if self.change_history_table is None:
@@ -366,6 +374,8 @@ class SnowflakeSession:
             self.logger.info(f"Created change history table {self.change_history_table.fully_qualified}")
 
     def change_history_table_exists(self, create_change_history_table: bool, dry_run: bool) -> bool:
+        if self.change_history_table is None:
+            raise ValueError("change_history_table is required for deployment operations")
         change_history_metadata = self.fetch_change_history_metadata()
         if change_history_metadata:
             self.logger.info(
@@ -388,7 +398,7 @@ class SnowflakeSession:
     def get_script_metadata(
         self, create_change_history_table: bool, dry_run: bool
     ) -> tuple[
-        dict[str, dict[str, str | int]] | None,
+        dict[str, VersionedScriptMetadata] | None,
         dict[str, list[str]] | None,
         str | int | None,
     ]:
@@ -407,7 +417,7 @@ class SnowflakeSession:
                     dry_run=dry_run,
                 )
                 # Return empty metadata (all scripts are new)
-                return defaultdict(dict), None, None
+                return cast(defaultdict[str, VersionedScriptMetadata], defaultdict(dict)), None, None
             else:
                 # create=false and table missing - error
                 raise ValueError(f"Unable to find change history table {self.change_history_table.fully_qualified}")
@@ -449,7 +459,7 @@ class SnowflakeSession:
 
     def fetch_versioned_scripts(
         self,
-    ) -> tuple[dict[str, dict[str, str | int]], str | int | None]:
+    ) -> tuple[dict[str, VersionedScriptMetadata], str | int | None]:
         if self.change_history_table is None:
             raise ValueError("change_history_table is required for deployment operations")
         query = f"""\
@@ -462,7 +472,10 @@ class SnowflakeSession:
         results = self.execute_snowflake_query(dedent(query), logger=self.logger)
 
         # Collect all the results into a dict and track versions
-        versioned_scripts: dict[str, dict[str, str | int]] = defaultdict(dict)
+        versioned_scripts: defaultdict[str, VersionedScriptMetadata] = cast(
+            defaultdict[str, VersionedScriptMetadata],
+            defaultdict(dict),
+        )
         versions: list[str | int | None] = []
         for cursor in results:
             for version, script, checksum in cursor:
@@ -484,7 +497,7 @@ class SnowflakeSession:
 
         return versioned_scripts, max_version
 
-    def reset_session(self, logger: structlog.BoundLogger):
+    def reset_session(self, logger: FilteringBoundLogger):
         # These items are optional, so we can only reset the ones with values
         reset_query = []
         if self.role:
@@ -498,7 +511,7 @@ class SnowflakeSession:
 
         self.execute_snowflake_query("\n".join(reset_query), logger=logger)
 
-    def reset_query_tag(self, logger: structlog.BoundLogger, extra_tag=None):
+    def reset_query_tag(self, logger: FilteringBoundLogger, extra_tag=None):
         query_tag = self.session_parameters["QUERY_TAG"]
         if extra_tag:
             query_tag += f";{extra_tag}"
@@ -517,7 +530,7 @@ class SnowflakeSession:
         | AlwaysCLIScript,
         script_content: str,
         dry_run: bool,
-        logger: structlog.BoundLogger,
+        logger: FilteringBoundLogger,
         out_of_order: bool = False,
         checksum: str | None = None,
     ) -> None:
@@ -661,7 +674,7 @@ class SnowflakeSession:
         checksum: str,
         execution_time: int,
         status: str,
-        logger: structlog.BoundLogger,
+        logger: FilteringBoundLogger,
     ) -> None:
         """
         Record a script execution in the change history table.

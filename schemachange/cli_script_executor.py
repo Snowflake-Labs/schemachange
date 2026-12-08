@@ -12,6 +12,7 @@ from typing import Any
 
 import structlog
 import yaml
+from structlog.typing import FilteringBoundLogger
 
 from schemachange.CLIScriptExecutionError import CLIScriptExecutionError
 from schemachange.session.Script import Script
@@ -180,7 +181,7 @@ def execute_cli_step(
     step_index: int,
     script: Script,
     dry_run: bool,
-    log: structlog.BoundLogger,
+    log: FilteringBoundLogger,
 ) -> subprocess.CompletedProcess | None:
     """
     Execute a single CLI step.
@@ -330,7 +331,7 @@ def execute_cli_script(
     content: str,
     root_folder: Path,
     dry_run: bool,
-    log: structlog.BoundLogger,
+    log: FilteringBoundLogger,
     out_of_order: bool = False,
 ) -> int:
     """

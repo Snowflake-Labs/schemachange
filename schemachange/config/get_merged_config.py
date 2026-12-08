@@ -132,6 +132,8 @@ def get_merged_config(
     cli_connection_name = cli_kwargs.pop("connection_name", None)
 
     config_folder = validate_directory(path=cli_kwargs.pop("config_folder", "."))
+    if config_folder is None:
+        raise ValueError("config_folder is required")
     config_file_name = cli_kwargs.pop("config_file_name")
     config_file_path = Path(config_folder) / config_file_name
 
@@ -196,6 +198,8 @@ def get_merged_config(
 
     # Decision logic: Use connections.toml if EITHER connection_name OR connections_file_path is specified
     use_connections_toml = resolved_connection_name is not None or resolved_connections_file_path is not None
+    connections_file_path: Path | None = None
+    connection_name: str | None = None
 
     if not use_connections_toml:
         # Neither specified - skip connections.toml entirely

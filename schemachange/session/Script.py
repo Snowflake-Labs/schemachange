@@ -5,11 +5,7 @@ import re
 from abc import ABC
 from pathlib import Path
 from re import Pattern
-from typing import (
-    ClassVar,
-    Literal,
-    TypeVar,
-)
+from typing import Any, ClassVar, Literal, TypeVar
 
 import structlog
 
@@ -22,6 +18,7 @@ class Script(ABC):
     pattern: ClassVar[Pattern[str]]
     type: ClassVar[Literal["V", "R", "A"]]
     format: ClassVar[Literal["SQL", "CLI"]] = "SQL"
+    version_number_regex: ClassVar[str | None] = None
     name: str
     file_path: Path
     description: str
@@ -30,7 +27,7 @@ class Script(ABC):
     def type_desc(self) -> str:
         """Return a descriptive string for the script type, including version for V scripts and format."""
         parts = [self.type]
-        if self.type == "V" and hasattr(self, "version"):
+        if self.type == "V" and isinstance(self, (VersionedScript, VersionedCLIScript)):
             parts.append(f"({self.version})")
         parts.append(self.format)
         return " ".join(parts)
@@ -43,12 +40,14 @@ class Script(ABC):
         return file_path.name
 
     @classmethod
-    def from_path(cls, file_path: Path, **kwargs) -> T:
+    def from_path(cls: type[T], file_path: Path, **kwargs: Any) -> T:
         logger.debug("Script found", class_name=cls.__name__, file_path=file_path.as_posix())
 
         # script name is the filename without any jinja extension
         script_name = cls.get_script_name(file_path=file_path)
         name_parts = cls.pattern.search(file_path.name.strip())
+        if name_parts is None:
+            raise ValueError(f"Invalid script filename: {file_path}")
         description = name_parts.group("description").replace("_", " ").capitalize()
         if len(name_parts.group("separator")) != 2:
             prefix = f"V{name_parts.group('version')}" if cls.type == "V" else cls.type
@@ -71,8 +70,10 @@ class VersionedScript(Script):
     version: str
 
     @classmethod
-    def from_path(cls: T, file_path: Path, **kwargs) -> T:
+    def from_path(cls: type[T], file_path: Path, **kwargs: Any) -> T:
         name_parts = cls.pattern.search(file_path.name.strip())
+        if name_parts is None:
+            raise ValueError(f"Invalid versioned script filename: {file_path}")
 
         version = name_parts.group("version")
         if version is None:
@@ -118,8 +119,10 @@ class VersionedCLIScript(Script):
     version: str
 
     @classmethod
-    def from_path(cls: T, file_path: Path, **kwargs) -> T:
+    def from_path(cls: type[T], file_path: Path, **kwargs: Any) -> T:
         name_parts = cls.pattern.search(file_path.name.strip())
+        if name_parts is None:
+            raise ValueError(f"Invalid versioned CLI script filename: {file_path}")
 
         version = name_parts.group("version")
         if version is None:
@@ -159,7 +162,12 @@ class AlwaysCLIScript(Script):
     format: ClassVar[Literal["CLI"]] = "CLI"
 
 
-def cli_script_factory(file_path: Path) -> T | None:
+ScriptTypes = (
+    VersionedScript | RepeatableScript | AlwaysScript | VersionedCLIScript | RepeatableCLIScript | AlwaysCLIScript
+)
+
+
+def cli_script_factory(file_path: Path) -> ScriptTypes | None:
     """Factory function to create CLI script objects from file paths."""
     if VersionedCLIScript.pattern.search(file_path.name.strip()) is not None:
         return VersionedCLIScript.from_path(file_path=file_path)
@@ -175,7 +183,7 @@ def cli_script_factory(file_path: Path) -> T | None:
 
 def script_factory(
     file_path: Path,
-) -> T | None:
+) -> ScriptTypes | None:
     if VersionedScript.pattern.search(file_path.name.strip()) is not None:
         return VersionedScript.from_path(file_path=file_path)
 
@@ -186,14 +194,18 @@ def script_factory(
         return AlwaysScript.from_path(file_path=file_path)
 
     logger.debug("ignoring non-change file", file_path=file_path.as_posix())
+    return None
 
 
-def get_all_scripts_recursively(root_directory: Path, version_number_regex: str | None = None):
+def get_all_scripts_recursively(
+    root_directory: Path,
+    version_number_regex: str | None = None,
+) -> dict[str, ScriptTypes]:
     VersionedScript.version_number_regex = version_number_regex
     VersionedCLIScript.version_number_regex = version_number_regex
 
-    all_files: dict[str, T] = {}
-    all_versions = []
+    all_files: dict[str, ScriptTypes] = {}
+    all_versions: list[str] = []
     # Walk the entire directory structure recursively
     # Match both SQL scripts (.sql, .sql.jinja) and CLI scripts (.cli.yml, .cli.yml.jinja)
     sql_pattern = re.compile(r"\.sql(\.jinja)?$", flags=re.IGNORECASE)
@@ -205,7 +217,7 @@ def get_all_scripts_recursively(root_directory: Path, version_number_regex: str 
             continue
 
         # Determine script type and use appropriate factory
-        script: T | None = None
+        script: ScriptTypes | None = None
         if cli_pattern.search(file_path.name.strip()):
             script = cli_script_factory(file_path=file_path)
         elif sql_pattern.search(file_path.name.strip()):

@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Any
 
 import jinja2
-import jinja2.ext
 import structlog
 from jinja2.loaders import BaseLoader
 
@@ -21,7 +20,7 @@ class JinjaTemplateProcessor:
         "extensions": [JinjaEnvVar],
     }
 
-    def __init__(self, project_root: Path, modules_folder: Path = None):
+    def __init__(self, project_root: Path, modules_folder: Path | None = None):
         loader: BaseLoader
         if modules_folder:
             loader = jinja2.ChoiceLoader(
@@ -47,7 +46,7 @@ class JinjaTemplateProcessor:
         script_lower = str(script).lower()
         return script_lower.endswith(".cli.yml") or script_lower.endswith(".cli.yml.jinja")
 
-    def render(self, script: str, variables: dict[str, Any] | None) -> str:
+    def render(self, script: str | Path, variables: dict[str, Any] | None) -> str:
         if not variables:
             variables = {}
         # jinja needs posix path
@@ -59,7 +58,7 @@ class JinjaTemplateProcessor:
         # The BOM character (\ufeff) causes errors
         # Common in files saved with "UTF-8 with BOM" encoding (Windows/VS Code)
         if raw_content.startswith("\ufeff"):
-            logger.debug("Removing UTF-8 BOM from script", script=script)
+            logger.debug("Removing UTF-8 BOM from script", script=str(script))
             raw_content = raw_content[1:]
 
         # For CLI scripts (.cli.yml), return the rendered YAML without SQL-specific processing

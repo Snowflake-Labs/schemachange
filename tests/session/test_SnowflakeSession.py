@@ -3,11 +3,13 @@ from __future__ import annotations
 import hashlib
 from collections import defaultdict
 from pathlib import Path
+from typing import cast
 from unittest import mock
 
 import pytest
 import snowflake.connector.errors
 import structlog
+from structlog.typing import FilteringBoundLogger
 
 from schemachange.config.ChangeHistoryTable import ChangeHistoryTable
 from schemachange.ScriptExecutionError import ScriptExecutionError
@@ -18,7 +20,7 @@ from schemachange.session.SnowflakeSession import SnowflakeSession
 @pytest.fixture
 def session() -> SnowflakeSession:
     change_history_table = ChangeHistoryTable()
-    logger = structlog.testing.CapturingLogger()
+    logger = structlog.get_logger()
 
     with mock.patch("snowflake.connector.connect") as mock_connect:
         # Mock the connection object
@@ -53,6 +55,16 @@ def cursor_returning(rows: list) -> mock.MagicMock:
     return cursor
 
 
+def mocked_connection(session: SnowflakeSession) -> mock.MagicMock:
+    return cast(mock.MagicMock, session.con)
+
+
+def capturing_logger() -> tuple[FilteringBoundLogger, structlog.testing.CapturingLogger]:
+    capture = structlog.testing.CapturingLogger()
+    # CapturingLogger provides log methods dynamically, which its type stub does not expose.
+    return cast(FilteringBoundLogger, capture), capture
+
+
 class TestSnowflakeSession:
     def test_fetch_versioned_scripts_keeps_latest_success_across_cursors(self, session: SnowflakeSession):
         # Rows arrive newest first, even when the result spans multiple cursors.
@@ -66,7 +78,9 @@ class TestSnowflakeSession:
             ]
             history, maximum = session.fetch_versioned_scripts()
 
+        assert "checksum" in history["V1.2.0__example.sql"]
         assert history["V1.2.0__example.sql"]["checksum"] == "new-checksum"
+        assert "checksum" in history["V1.10.0__later.sql"]
         assert history["V1.10.0__later.sql"]["checksum"] == "later-checksum"
         assert maximum == "1.10.0"
         # Failed re-executions must not replace the last successful checksum.
@@ -93,19 +107,19 @@ class TestSnowflakeSession:
         connection.execute_string() re-splits its input on every ';' with the connector's
         own splitter, which cut the block at its first inner semicolon (001003 syntax error).
         """
-        session.con.reset_mock()
+        mocked_connection(session).reset_mock()
 
         session.execute_snowflake_query(block, logger=session.logger)
 
-        session.con.execute_string.assert_not_called()
-        executed = [call.args[0] for call in session.con.cursor.return_value.execute.call_args_list]
+        mocked_connection(session).execute_string.assert_not_called()
+        executed = [call.args[0] for call in mocked_connection(session).cursor.return_value.execute.call_args_list]
         assert executed == [block]
 
     def test_execute_snowflake_query_one_cursor_per_statement_in_order(self, session: SnowflakeSession):
         """Ordinary multi-statement SQL still runs one statement per execute, in order."""
-        session.con.reset_mock()
+        mocked_connection(session).reset_mock()
         cursors = [mock.MagicMock(name=f"cursor_{i}") for i in range(3)]
-        session.con.cursor.side_effect = cursors
+        mocked_connection(session).cursor.side_effect = cursors
 
         results = session.execute_snowflake_query(
             "CREATE TABLE a (id INT);\nINSERT INTO a VALUES (1);\nSELECT * FROM a;",
@@ -121,9 +135,9 @@ class TestSnowflakeSession:
 
     def test_execute_snowflake_query_keeps_cursors_open_for_callers(self, session: SnowflakeSession):
         """Callers iterate the returned cursors after the call, so they must not be closed."""
-        session.con.reset_mock()
+        mocked_connection(session).reset_mock()
         cursor = cursor_returning([("row",)])
-        session.con.cursor.return_value = cursor
+        mocked_connection(session).cursor.return_value = cursor
 
         results = session.execute_snowflake_query("SELECT 1;", logger=session.logger)
 
@@ -131,17 +145,17 @@ class TestSnowflakeSession:
         assert [list(c) for c in results] == [[("row",)]]
 
     def test_execute_snowflake_query_commits_once_after_all_statements(self, session: SnowflakeSession):
-        session.con.reset_mock()
+        mocked_connection(session).reset_mock()
 
         session.execute_snowflake_query("SELECT 1;\nSELECT 2;", logger=session.logger)
 
-        assert session.con.cursor.return_value.execute.call_count == 2
-        session.con.commit.assert_called_once()
-        session.con.rollback.assert_not_called()
+        assert mocked_connection(session).cursor.return_value.execute.call_count == 2
+        mocked_connection(session).commit.assert_called_once()
+        mocked_connection(session).rollback.assert_not_called()
 
     def test_execute_snowflake_query_rolls_back_when_a_statement_fails(self, session: SnowflakeSession):
-        session.con.reset_mock()
-        session.con.cursor.return_value.execute.side_effect = [
+        mocked_connection(session).reset_mock()
+        mocked_connection(session).cursor.return_value.execute.side_effect = [
             None,
             snowflake.connector.errors.ProgrammingError(msg="boom", errno=1003, sqlstate="42000"),
         ]
@@ -149,13 +163,13 @@ class TestSnowflakeSession:
         with pytest.raises(snowflake.connector.errors.ProgrammingError):
             session.execute_snowflake_query("SELECT 1;\nSELECT BAD;", logger=session.logger)
 
-        session.con.rollback.assert_called_once()
-        session.con.commit.assert_not_called()
+        mocked_connection(session).rollback.assert_called_once()
+        mocked_connection(session).commit.assert_not_called()
 
     def test_fetch_change_history_metadata_exists(self, session: SnowflakeSession):
         # Initialization runs its USE commands through execute_string; queries run through cursor.execute
         cursor = cursor_returning([["created", "last_altered"]])
-        session.con.cursor.return_value = cursor
+        mocked_connection(session).cursor.return_value = cursor
 
         result = session.fetch_change_history_metadata()
 
@@ -164,7 +178,7 @@ class TestSnowflakeSession:
 
     def test_fetch_change_history_metadata_does_not_exist(self, session: SnowflakeSession):
         cursor = cursor_returning([])
-        session.con.cursor.return_value = cursor
+        mocked_connection(session).cursor.return_value = cursor
 
         result = session.fetch_change_history_metadata()
 
@@ -174,7 +188,7 @@ class TestSnowflakeSession:
     def test_snowflake_session_with_additional_params_from_yaml_v2(self):
         """Test that additional_snowflake_params from YAML v2 are passed to connector."""
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         additional_params = {
             "client-session-keep-alive": True,
@@ -206,7 +220,7 @@ class TestSnowflakeSession:
     def test_snowflake_session_with_additional_params_from_env(self):
         """Test that additional_snowflake_params from env vars are passed to connector."""
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         additional_params = {
             "client_session_keep_alive": True,
@@ -236,7 +250,7 @@ class TestSnowflakeSession:
     def test_snowflake_session_explicit_params_override_additional_params(self):
         """Test that explicit params override additional_snowflake_params."""
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         # additional_params has account, but explicit param should win
         additional_params = {
@@ -270,7 +284,7 @@ class TestSnowflakeSession:
     def test_snowflake_session_no_additional_params(self):
         """Test that SnowflakeSession works without additional_snowflake_params."""
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             with mock.patch("schemachange.session.SnowflakeSession.get_snowflake_identifier_string"):
@@ -333,6 +347,7 @@ class TestSnowflakeSession:
                             create_change_history_table=True, dry_run=True
                         )
 
+        assert versioned_scripts is not None
         # .get() should return None (standard dict behavior, doesn't trigger default factory)
         result = versioned_scripts.get("V1.0.0__test_script.sql")
         assert result is None
@@ -431,6 +446,7 @@ class TestSnowflakeSession:
                             dry_run=False,
                         )
 
+                        assert versioned_scripts is not None
                         # Should create the table
                         mock_create_table.assert_called_once_with(dry_run=False)
                         # Should return empty metadata (all scripts are new)
@@ -449,6 +465,7 @@ class TestSnowflakeSession:
                             dry_run=True,
                         )
 
+                        assert versioned_scripts is not None
                         # Should still call create_change_history_table (it will log but not execute)
                         mock_create_table.assert_called_once_with(dry_run=True)
                         # Should return empty metadata
@@ -457,7 +474,7 @@ class TestSnowflakeSession:
     def test_initialize_session_context_all_parameters(self):
         """Test session initialization with all context parameters (role, warehouse, database, schema)."""
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -501,7 +518,7 @@ class TestSnowflakeSession:
     def test_initialize_session_context_warehouse_only(self):
         """Test session initialization with only warehouse parameter (issue #233, #235)."""
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -542,7 +559,7 @@ class TestSnowflakeSession:
     def test_initialize_session_context_no_parameters(self):
         """Test session initialization with no context parameters doesn't execute USE commands."""
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -573,7 +590,7 @@ class TestSnowflakeSession:
     def test_initialize_session_context_handles_errors(self):
         """Test session initialization handles errors gracefully with helpful message."""
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -606,7 +623,7 @@ class TestSnowflakeSession:
     def test_missing_warehouse_connects_but_queries_will_fail(self):
         """Test that connection succeeds without warehouse, but operations requiring warehouse will fail."""
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -654,7 +671,7 @@ class TestSnowflakeSession:
     def test_missing_all_context_parameters_allows_connection(self):
         """Test that connection can be established without any context parameters."""
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -701,7 +718,7 @@ class TestSnowflakeSession:
         This test documents the expected behavior and error message users will see.
         """
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -736,7 +753,7 @@ class TestSnowflakeSession:
     def test_apply_change_script_programming_error_raises_script_execution_error(self):
         """Test that ProgrammingError in apply_change_script raises ScriptExecutionError."""
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -806,7 +823,7 @@ class TestSnowflakeSession:
     def test_apply_change_script_database_error_raises_script_execution_error(self):
         """Test that DatabaseError in apply_change_script raises ScriptExecutionError."""
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -870,7 +887,7 @@ class TestSnowflakeSession:
     def test_apply_change_script_dry_run_skips_execution(self):
         """Test that dry-run mode skips script execution."""
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -925,7 +942,7 @@ class TestSnowflakeSession:
         pre-transformation checksum passed by deploy.py.
         """
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -994,7 +1011,7 @@ class TestSnowflakeSession:
         This preserves backward compatibility for callers that don't pass a checksum.
         """
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -1045,7 +1062,7 @@ class TestSnowflakeSession:
     def test_record_change_history_logs_params_at_debug(self):
         """Verify record_change_history emits a debug log with bind params for debuggability."""
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger, captured_logger = capturing_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -1094,7 +1111,7 @@ class TestSnowflakeSession:
                 # Find the debug log entry for record_change_history
                 debug_calls = [
                     call
-                    for call in logger.calls
+                    for call in captured_logger.calls
                     if call.method_name == "debug" and "Recording change history" in str(call.args)
                 ]
                 assert len(debug_calls) == 1, f"Expected 1 debug log, got {len(debug_calls)}"
@@ -1115,7 +1132,7 @@ class TestSnowflakeSession:
         never spliced into the SQL string itself.
         """
         change_history_table = ChangeHistoryTable()
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -1194,8 +1211,7 @@ class TestSnowflakeSession:
             mock_connect.return_value = mock_conn
 
             with mock.patch("schemachange.session.SnowflakeSession.get_snowflake_identifier_string"):
-                # Create a capturing logger
-                logger = structlog.testing.CapturingLogger()
+                logger = structlog.get_logger()
 
                 session = SnowflakeSession(
                     user="test_user",
@@ -1225,7 +1241,7 @@ class TestSnowflakeSession:
                 mock_conn.cursor.return_value.execute.side_effect = side_effect_func
 
                 # Create a new logger for this specific test
-                test_logger = structlog.testing.CapturingLogger()
+                test_logger, captured_test_logger = capturing_logger()
 
                 # Should re-raise the error
                 with pytest.raises(snowflake.connector.errors.ProgrammingError):
@@ -1233,11 +1249,11 @@ class TestSnowflakeSession:
 
                 # Verify that the method logged the error before re-raising
                 # The error should be logged at error level with details
-                assert any("error" in str(call).lower() for call in test_logger.calls)
+                assert any("error" in str(call).lower() for call in captured_test_logger.calls)
 
     def test_private_key_file_pwd_passed_to_connector(self):
         """Test that private_key_file_pwd is correctly passed to snowflake.connector.connect (issue #388)."""
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()
@@ -1274,7 +1290,7 @@ class TestSnowflakeSession:
 
     def test_snowflake_session_without_change_history_table(self):
         """Test that SnowflakeSession can be created without change_history_table (for verify command)."""
-        logger = structlog.testing.CapturingLogger()
+        logger = structlog.get_logger()
 
         with mock.patch("snowflake.connector.connect") as mock_connect:
             mock_conn = mock.Mock()

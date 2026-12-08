@@ -3,15 +3,18 @@ import logging
 import sys
 import traceback
 from pathlib import Path
+from typing import cast
 
 import snowflake.connector
 import structlog
 from structlog import BoundLogger
+from structlog.typing import FilteringBoundLogger
 
 from schemachange.ChecksumChangedError import ChecksumChangedError
 from schemachange.CLIScriptExecutionError import CLIScriptExecutionError
 from schemachange.config.get_merged_config import get_merged_config
 from schemachange.config.RenderConfig import RenderConfig
+from schemachange.config.VerifyConfig import VerifyConfig
 from schemachange.deploy import deploy
 from schemachange.JinjaTemplateProcessor import JinjaTemplateProcessor
 from schemachange.redact_config_secrets import redact_config_secrets
@@ -39,7 +42,7 @@ def render(config: RenderConfig, script_path: Path, logger: BoundLogger) -> None
     logger.info("Success", checksum=checksum, content=content)
 
 
-def verify(config, logger: BoundLogger) -> None:
+def verify(config: VerifyConfig, logger: BoundLogger) -> None:
     """
     Verifies Snowflake connectivity and displays configuration parameters.
 
@@ -59,17 +62,6 @@ def verify(config, logger: BoundLogger) -> None:
         logger.info(f"  Modules Folder: {config.modules_folder}")
     logger.info(f"  Log Level: {logging.getLevelName(config.log_level)}")
     logger.info(f"  Config Variables: {len(config.config_vars)} variable(s) defined")
-
-    # Display deploy-specific configuration if available
-    if hasattr(config, "change_history_table"):
-        logger.info("")
-        logger.info("Deploy Configuration:")
-        logger.info(f"  Change History Table: {config.change_history_table}")
-        logger.info(f"  Create Change History Table: {config.create_change_history_table}")
-        logger.info(f"  Autocommit: {config.autocommit}")
-        logger.info(f"  Dry Run: {config.dry_run}")
-        if config.query_tag:
-            logger.info(f"  Query Tag: {config.query_tag}")
 
     # Display Snowflake connection configuration
     session_kwargs = config.get_session_kwargs()
@@ -155,7 +147,7 @@ def verify(config, logger: BoundLogger) -> None:
         session = SnowflakeSession(
             schemachange_version=SCHEMACHANGE_VERSION,
             application=SNOWFLAKE_APPLICATION_NAME,
-            logger=logger,
+            logger=cast(FilteringBoundLogger, logger),
             change_history_table=None,  # Not needed for verify
             **session_kwargs,
         )
@@ -176,8 +168,14 @@ def verify(config, logger: BoundLogger) -> None:
         logger.info("")
         logger.info("Testing Query Execution...")
         cursor = session.con.cursor()
-        cursor.execute("SELECT CURRENT_VERSION()")
-        snowflake_version = cursor.fetchone()[0]
+        cursor.execute("SELECT CURRENT_VERSION() AS VERSION")
+        version_row = cursor.fetchone()
+        if version_row is None:
+            raise RuntimeError("Snowflake did not return a version for the connectivity check")
+        if isinstance(version_row, dict):
+            snowflake_version = version_row["VERSION"]
+        else:
+            snowflake_version = version_row[0]
         cursor.close()
         logger.info(f"  Snowflake Version: {snowflake_version}")
 
@@ -201,18 +199,7 @@ def verify(config, logger: BoundLogger) -> None:
         logger.error("=" * 80)
         raise
 
-    except snowflake.connector.errors.DatabaseError as e:
-        logger.error("")
-        logger.error("[ERROR] Connection Failed!")
-        logger.error(f"  Error: {str(e)}")
-        logger.error("")
-        logger.error("Troubleshooting:")
-        logger.error("  - Verify your account name is correct")
-        logger.error("  - Check that required connection parameters are provided")
-        logger.error("  - Ensure you have network connectivity to Snowflake")
-        logger.error("=" * 80)
-        raise
-
+    # ProgrammingError subclasses DatabaseError, so keep this first for its authentication handler to run.
     except snowflake.connector.errors.ProgrammingError as e:
         logger.error("")
         logger.error("[ERROR] Authentication Failed!")
@@ -223,6 +210,18 @@ def verify(config, logger: BoundLogger) -> None:
         logger.error("  - Check your authentication method (password, PAT, OAuth, JWT, etc.)")
         logger.error("  - Ensure your user account is not locked or expired")
         logger.error("  - For MFA-enabled accounts, use Programmatic Access Tokens (PATs)")
+        logger.error("=" * 80)
+        raise
+
+    except snowflake.connector.errors.DatabaseError as e:
+        logger.error("")
+        logger.error("[ERROR] Connection Failed!")
+        logger.error(f"  Error: {str(e)}")
+        logger.error("")
+        logger.error("Troubleshooting:")
+        logger.error("  - Verify your account name is correct")
+        logger.error("  - Check that required connection parameters are provided")
+        logger.error("  - Ensure you have network connectivity to Snowflake")
         logger.error("=" * 80)
         raise
 
@@ -252,6 +251,8 @@ def main():
 
         # Finally, execute the command
         if config.subcommand == "render":
+            if config.script_path is None:
+                raise ValueError("RenderConfig is missing a script path")
             render(
                 config=config,
                 script_path=config.script_path,
@@ -266,7 +267,7 @@ def main():
             session = SnowflakeSession(
                 schemachange_version=SCHEMACHANGE_VERSION,
                 application=SNOWFLAKE_APPLICATION_NAME,
-                logger=logger,
+                logger=cast(FilteringBoundLogger, logger),
                 change_history_table=config.change_history_table,
                 **config.get_session_kwargs(),
             )

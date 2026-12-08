@@ -51,6 +51,8 @@ jobs:
         run: uv sync --all-extras
       - name: Lint with ruff
         run: uv run ruff check . --output-format=github
+      - name: Type check with pyright
+        run: uv run --no-sync pre-commit run pyright --all-files
       - name: Format check with ruff
         run: uv run ruff format --check .
       - name: Test with pytest

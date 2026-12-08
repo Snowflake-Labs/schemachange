@@ -11,9 +11,13 @@ from structlog import PrintLogger
 
 def get_redact_config_secrets_processor(
     config_secrets: set[str],
-) -> Callable[[PrintLogger, str, dict], dict]:
-    def redact_config_secrets_processor(_: PrintLogger, __: str, event_dict: dict) -> dict:
-        def redact_value(level: int, value: Any):
+) -> Callable[[PrintLogger, str, dict[str, Any]], dict[str, Any]]:
+    def redact_config_secrets_processor(
+        _: PrintLogger,
+        __: str,
+        event_dict: dict[str, Any],
+    ) -> dict[str, Any]:
+        def redact_value(level: int, value: Any) -> Any:
             if level > 6:
                 warnings.warn(
                     f"Unable to redact deeply nested secrets in log: {event_dict['event']}",
@@ -29,7 +33,10 @@ def get_redact_config_secrets_processor(
                     value[i] = redact_value(level=level + 1, value=sub_v)
                 return value
             elif isinstance(value, set):
-                return {redact_value(level=level + 1, value=sub_v) for sub_v in value}
+                redacted_values: set[Any] = set()
+                for sub_v in value:
+                    redacted_values.add(redact_value(level=level + 1, value=sub_v))
+                return redacted_values
             elif isinstance(value, tuple):
                 return tuple(redact_value(level=level + 1, value=sub_v) for sub_v in value)
             elif not isinstance(value, str):

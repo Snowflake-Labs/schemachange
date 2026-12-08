@@ -5,6 +5,7 @@ import json
 import logging
 import warnings
 from enum import Enum
+from typing import cast
 
 import structlog
 
@@ -39,9 +40,16 @@ class EnumAction(argparse.Action):
 
         self._enum = enum_type
 
-    def __call__(self, parser, namespace, values, option_string=None):
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
         # Convert value back into an Enum
-        value = self._enum[values]
+        # This action is configured for a single value; argparse's base signature also permits sequences.
+        value = self._enum[cast(str, values)]
         setattr(namespace, self.dest, value)
 
 
@@ -68,7 +76,7 @@ def deprecate_verbose(args: list[str], verbose: argparse.Action, parsed_args: ar
 
         break
 
-    del parsed_args.verbose
+    delattr(parsed_args, "verbose")
 
 
 def parse_cli_args(args) -> dict:
