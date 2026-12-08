@@ -70,7 +70,7 @@ target-version = "py310"
 [tool.pyright]
 include = ["schemachange", "tests"]
 pythonVersion = "3.10"
-typeCheckingMode = "basic"
+typeCheckingMode = "standard"
 
 [tool.ruff.lint]
 select = [

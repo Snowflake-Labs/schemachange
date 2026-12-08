@@ -198,6 +198,8 @@ def get_merged_config(
 
     # Decision logic: Use connections.toml if EITHER connection_name OR connections_file_path is specified
     use_connections_toml = resolved_connection_name is not None or resolved_connections_file_path is not None
+    connections_file_path: Path | None = None
+    connection_name: str | None = None
 
     if not use_connections_toml:
         # Neither specified - skip connections.toml entirely

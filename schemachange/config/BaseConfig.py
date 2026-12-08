@@ -29,6 +29,7 @@ class BaseConfig(ABC):
     secrets: set[str] = dataclasses.field(default_factory=set)
     log_level: int = logging.INFO
 
+    # Subclasses intentionally specialize this factory's signature per subcommand.
     @classmethod
     def factory(
         cls,
