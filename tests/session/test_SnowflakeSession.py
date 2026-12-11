@@ -99,6 +99,66 @@ class TestSnowflakeSession:
 
         assert calls.mock_calls == [mock.call.reset_session(), mock.call.reset_session(), mock.call.record("Failed")]
 
+    @pytest.mark.parametrize(
+        "error",
+        [
+            snowflake.connector.errors.ProgrammingError(msg="boom", errno=1003, sqlstate="42000"),
+            snowflake.connector.errors.DatabaseError("Insufficient privileges"),
+            RuntimeError("unexpected"),
+        ],
+        ids=["programming_error", "database_error", "unexpected_error"],
+    )
+    def test_failed_script_resets_query_tag_before_recording_history(self, session: SnowflakeSession, error):
+        # The Failed row must carry the base query tag, like the Success row (#489).
+        script = VersionedScript(
+            version="1.0.0", description="test", name="V1.0.0__test.sql", file_path=Path("V1.0.0__test.sql")
+        )
+        calls = mock.Mock()
+        with (
+            mock.patch.object(session, "execute_snowflake_query", side_effect=error),
+            mock.patch.object(session, "reset_session"),
+            mock.patch.object(
+                session, "reset_query_tag", side_effect=lambda **kw: calls.reset_query_tag(kw.get("extra_tag"))
+            ),
+            mock.patch.object(session, "record_change_history", side_effect=lambda **kw: calls.record(kw["status"])),
+            pytest.raises(ScriptExecutionError),
+        ):
+            session.apply_change_script(script=script, script_content="SELECT 1", dry_run=False, logger=session.logger)
+
+        assert calls.mock_calls == [
+            mock.call.reset_query_tag("V1.0.0__test.sql"),
+            mock.call.reset_query_tag(None),
+            mock.call.record("Failed"),
+        ]
+
+    def test_failed_query_tag_reset_does_not_hide_script_error(self, session: SnowflakeSession):
+        script = VersionedScript(
+            version="1.0.0", description="test", name="V1.0.0__test.sql", file_path=Path("V1.0.0__test.sql")
+        )
+        script_error = snowflake.connector.errors.ProgrammingError(msg="script failed", errno=1003)
+        tag_resets = iter([None, snowflake.connector.errors.DatabaseError("tag reset failed")])
+
+        def reset_query_tag(**_):
+            outcome = next(tag_resets)
+            if outcome is not None:
+                raise outcome
+
+        with (
+            mock.patch.object(session, "execute_snowflake_query", side_effect=script_error),
+            mock.patch.object(session, "reset_session") as reset_session,
+            mock.patch.object(session, "reset_query_tag", side_effect=reset_query_tag),
+            mock.patch.object(session, "record_change_history") as record,
+            pytest.raises(ScriptExecutionError, match="script failed") as exc_info,
+        ):
+            session.apply_change_script(script=script, script_content="SELECT 1", dry_run=False, logger=session.logger)
+
+        assert exc_info.value.original_exception is script_error
+        # The role reset and the history insert still run after a failed tag reset
+        assert reset_session.call_count == 2
+        assert record.call_args.kwargs["status"] == "Failed"
+        warnings = [call.args[0] for call in session.logger.calls if call.method_name == "warning"]
+        assert warnings == ["Could not reset query tag before recording failed script"]
+
     def test_failed_reset_does_not_hide_script_error(self, session: SnowflakeSession):
         script = VersionedScript(
             version="1.0.0", description="test", name="V1.0.0__test.sql", file_path=Path("V1.0.0__test.sql")
