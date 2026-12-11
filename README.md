@@ -122,6 +122,7 @@ snow sql -q "SELECT * FROM metadata.schemachange.change_history ORDER BY install
     1. [Using Variables in Scripts](#using-variables-in-scripts)
         1. [Secrets filtering](#secrets-filtering)
     1. [Jinja templating engine](#jinja-templating-engine)
+        1. [Escaping Jinja syntax](#escaping-jinja-syntax)
     1. [Gotchas](#gotchas)
 1. [Change History Table](#change-history-table)
 1. [Authentication](#authentication)
@@ -407,6 +408,30 @@ The Jinja auto-escaping feature is disabled in schemachange, this feature in Jin
 output language is HTML/XML. So if you are using schemachange with untrusted inputs you will need to handle this within
 your change scripts.
 
+#### Escaping Jinja syntax
+
+schemachange renders every script with Jinja, so any `{{ }}`, `{% %}` or `{# #}` in a script is treated as Jinja
+syntax. If a script needs those characters passed through to Snowflake as-is (for example, a JavaScript UDF or a
+string literal that contains `{{`), wrap that part in Jinja's built-in
+[`{% raw %}...{% endraw %}`](https://jinja.palletsprojects.com/en/stable/templates/#escaping) block.
+
+You can wrap just the literal portion and keep using variables in the rest of the script:
+
+```sql
+CREATE OR REPLACE FUNCTION {{ env }}.my_func()
+RETURNS STRING
+LANGUAGE JAVASCRIPT
+AS $$
+{% raw %}
+  return `{"time": "{{EVENT_TIME}}"}`;
+{% endraw %}
+$$;
+```
+
+Here `{{ env }}` is replaced by schemachange, while `{{EVENT_TIME}}` reaches Snowflake unchanged.
+
+To skip Jinja for a whole script, put `{% raw %}` on the first line and `{% endraw %}` on the last line.
+
 ### Common Pitfalls
 
 Within change scripts, be aware of:
@@ -610,6 +635,35 @@ For better alignment with the Snowflake Python Connector, schemachange now suppo
 **Note:** Passphrases are **not** supported via CLI for security reasons (they would be visible in process lists and shell history).
 
 The old parameter names continue to work but show deprecation warnings. Please migrate to the new names to match the Snowflake Python Connector's parameter naming convention.
+
+#### Private Key Content from an Environment Variable
+
+If your CI/CD system stores the private key as a secret value and you'd rather not write it to a file, set
+`SNOWFLAKE_PRIVATE_KEY` to the key content instead of using `SNOWFLAKE_PRIVATE_KEY_FILE`. schemachange passes it to the
+Snowflake Python Connector's `private_key` parameter.
+
+The connector expects an **unencrypted** key as **base64-encoded DER** text (not PEM). Convert an existing key with:
+
+```bash
+openssl pkcs8 -topk8 -in rsa_key.p8 -outform DER -nocrypt | base64 | tr -d '\n'
+```
+
+If your private key file is encrypted, `openssl` prompts for its passphrase. Encrypted keys and
+`SNOWFLAKE_PRIVATE_KEY_FILE_PWD` aren't supported with `SNOWFLAKE_PRIVATE_KEY`; keep using a key file for those.
+
+```yaml
+# GitHub Actions example
+- name: Deploy
+  env:
+    SNOWFLAKE_ACCOUNT: myaccount
+    SNOWFLAKE_USER: deploy_user
+    SNOWFLAKE_AUTHENTICATOR: snowflake_jwt
+    SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY_DER_B64 }}
+  run: schemachange deploy
+```
+
+schemachange redacts the key content from its log output, including at `DEBUG` level. Set either
+`SNOWFLAKE_PRIVATE_KEY_FILE` or `SNOWFLAKE_PRIVATE_KEY`, not both.
 
 ## Configuration
 
@@ -1081,6 +1135,7 @@ These Snowflake-specific environment variables are explicitly handled by schemac
 |---------------------|-------------|---------|
 | `SNOWFLAKE_AUTHENTICATOR` | Authentication method | `snowflake`, `oauth`, `externalbrowser`, `snowflake_jwt`, or `https://<okta_account>.okta.com` |
 | `SNOWFLAKE_PRIVATE_KEY_FILE` | Path to private key file for JWT authentication | `~/.ssh/snowflake_key.p8` |
+| `SNOWFLAKE_PRIVATE_KEY` | Unencrypted private key content (base64-encoded DER) for JWT authentication, instead of a key file. See [Private Key Content from an Environment Variable](#private-key-content-from-an-environment-variable) | `MIIEvQIBADANBgkqhkiG9w0B...` |
 | `SNOWFLAKE_PRIVATE_KEY_FILE_PWD` | Passphrase for encrypted private key | `my_key_password` |
 | `SNOWFLAKE_TOKEN_FILE_PATH` | Path to OAuth token file (for external OAuth only) | `~/.snowflake/oauth_token.txt` |
 
@@ -1657,8 +1712,8 @@ Common issues covered in the troubleshooting guide:
 
 In order to run schemachange you must have the following:
 
-* **Python 3.10 or later** - schemachange requires Python 3.10 or newer (see [Supported Python Versions](#supported-python-versions) below)
-* **Snowflake Python Connector (version 2.8+, but < 5.0)** - Install via `pip install schemachange` which includes the appropriate connector version. See the [Snowflake Python Connector documentation](https://docs.snowflake.com/en/user-guide/python-connector-install.html) for more details
+* **Python 3.11 or later** - schemachange requires Python 3.11 or newer (see [Supported Python Versions](#supported-python-versions) below)
+* **Snowflake Python Connector (version 4.8.1+, but < 6.0)** - Install via `pip install schemachange` which includes the appropriate connector version. See the [Snowflake Python Connector documentation](https://docs.snowflake.com/en/user-guide/python-connector-install.html) for more details
 * You will need to create the change history table used by schemachange in Snowflake (
   see [Change History Table](#change-history-table) above for more details)
     * First, you will need to create a database to store your change history table (schemachange will not help you with
@@ -1682,8 +1737,8 @@ schemachange follows Python's official [end-of-life schedule](https://endoflife.
 |----------------|--------|-------|
 | 3.13 | ✅ Supported | Fully tested and supported |
 | 3.12 | ✅ Supported | Fully tested and supported |
-| 3.11 | ✅ Supported | Fully tested and supported |
-| 3.10 | ✅ Supported | Minimum required version |
+| 3.11 | ✅ Supported | Minimum required version |
+| 3.10 | ❌ Not supported | Dropped in version 4.5.0 (reached EOL October 2026) |
 | 3.9 | ❌ Not supported | Dropped in version 4.1.0 (reached EOL October 31, 2025) |
 | 3.8 | ❌ Not supported | Dropped in version 4.0.0 |
 
