@@ -19,7 +19,7 @@ All notable changes to this project will be documented in this file.
 - Versioned scripts with multiple history entries no longer show as drifted after a successful re-execution (#479)
 - Restore the configured role before recording a failed script, so the Failed row is written (#453, #480)
 - Split SQL correctly when a string contains a backslash-escaped quote, such as `'Employer\'s'` (#473, #481)
-- The Failed row for a failed script is now written with the base `QUERY_TAG`, like a Success row, instead of the script's tag (#489)
+- Reset `QUERY_TAG` before recording a failed script, so the Failed row carries the base tag like a Success row (#489)
 
 ### Security
 - Raised the minimum `snowflake-connector-python` to 4.8.1 to exclude releases with known CVEs, including CVE-2026-15925 (#488)

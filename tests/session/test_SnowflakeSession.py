@@ -116,7 +116,7 @@ class TestSnowflakeSession:
         calls = mock.Mock()
         with (
             mock.patch.object(session, "execute_snowflake_query", side_effect=error),
-            mock.patch.object(session, "reset_session"),
+            mock.patch.object(session, "reset_session", side_effect=lambda **_: calls.reset_session()),
             mock.patch.object(
                 session, "reset_query_tag", side_effect=lambda **kw: calls.reset_query_tag(kw.get("extra_tag"))
             ),
@@ -125,9 +125,12 @@ class TestSnowflakeSession:
         ):
             session.apply_change_script(script=script, script_content="SELECT 1", dry_run=False, logger=session.logger)
 
+        # Same order as the success path: tag, then session, then history
         assert calls.mock_calls == [
+            mock.call.reset_session(),
             mock.call.reset_query_tag("V1.0.0__test.sql"),
             mock.call.reset_query_tag(None),
+            mock.call.reset_session(),
             mock.call.record("Failed"),
         ]
 
@@ -136,6 +139,7 @@ class TestSnowflakeSession:
             version="1.0.0", description="test", name="V1.0.0__test.sql", file_path=Path("V1.0.0__test.sql")
         )
         script_error = snowflake.connector.errors.ProgrammingError(msg="script failed", errno=1003)
+        # 1st call tags the script, 2nd is the reset before the Failed row
         tag_resets = iter([None, snowflake.connector.errors.DatabaseError("tag reset failed")])
 
         def reset_query_tag(**_):
