@@ -509,7 +509,7 @@ requires-dist = [
     { name = "pyyaml", specifier = "~=6.0" },
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "snowflake-connector-python", specifier = ">=4.8.1,<6.0" },
-    { name = "structlog", specifier = ">=24.1.0,<26.0" },
+    { name = "structlog", specifier = ">=24.1.0,<27.0" },
 ]
 provides-extras = ["dev"]
 
