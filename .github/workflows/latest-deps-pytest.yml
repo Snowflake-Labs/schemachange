@@ -30,6 +30,9 @@ jobs:
         os: ["ubuntu-latest"]
         python-version: ["3.13"]
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@v7.0.0
       - name: Install uv
@@ -41,8 +44,21 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install newest allowed dependencies
-        run: uv sync --all-extras --upgrade
+        run: uv sync --all-extras --upgrade --python ${{ matrix.python-version }}
       - name: Show resolved versions
-        run: uv pip list | grep -iE '^(structlog|jinja2|pyyaml|snowflake-connector-python) '
+        run: uv pip list
       - name: Test with pytest
-        run: uv run pytest
+        run: uv run --no-sync pytest
+      - name: Open an issue when the scheduled run fails
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Weekly latest-dependencies test failed"
+          existing=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "Failed again: $RUN_URL"
+          else
+            gh issue create --title "$title" --body "The unit tests failed against the newest dependency releases: $RUN_URL"
+          fi
