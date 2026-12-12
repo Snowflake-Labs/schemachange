@@ -27,12 +27,14 @@ class TestRedactConfigSecrets:
 
         assert len(prev_cfg["processors"]) == len(new_cfg["processors"])
 
-    def test_secret_is_redacted_in_rendered_output(self, capsys):
+    def test_secret_is_redacted_in_rendered_output(self, capsys, monkeypatch):
         # End to end through schemachange's real structlog setup, so a structlog
         # release that changes get_config/configure can't silently drop redaction.
         saved = structlog.get_config()
+        saved["processors"] = list(saved["processors"])  # redaction inserts in place
+        monkeypatch.setenv("NO_COLOR", "1")
         try:
-            importlib.reload(schemachange)
+            importlib.reload(schemachange)  # re-run schemachange's structlog.configure
             redact_config_secrets(config_secrets={"s3cr3t-value"})
             structlog.getLogger().info("connecting", password="s3cr3t-value")
         finally:
@@ -41,7 +43,7 @@ class TestRedactConfigSecrets:
         out = capsys.readouterr().out
         assert "connecting" in out
         assert "s3cr3t-value" not in out
-        assert "*" in out
+        assert "*" * len("s3cr3t-value") in out
 
 
 # "secrets, extra_kwargs, expected"
