@@ -11,7 +11,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - Network errors under connector 5.x are reported as `DatabaseError` instead of `HttpError`. The exit code is still 3 (#478)
-- structlog no longer has an upper version bound (`structlog>=24.1.0`), so new structlog releases install without waiting for a schemachange update
+- structlog no longer has an upper version bound (`structlog>=24.1.0`), so new structlog releases install without waiting for a schemachange update (#493)
 
 ### Removed
 - Python 3.10 support. Python 3.10 reached end of life in October 2026; stay on 4.4.x if you cannot upgrade (#488)
