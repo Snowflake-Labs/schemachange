@@ -194,14 +194,20 @@ def deploy(config: DeployConfig, session: SnowflakeSession):
             except CLIScriptExecutionError as e:
                 # Record failed execution in change history (unless dry run)
                 if not config.dry_run:
-                    session.record_change_history(
-                        script=script,
-                        checksum=checksum_current,
-                        execution_time=getattr(e, "execution_time", 0),
-                        status="Failed",
-                        logger=script_log,
-                    )
-                raise  # Re-raise the exception after recording
+                    try:
+                        session.record_change_history(
+                            script=script,
+                            checksum=checksum_current,
+                            execution_time=getattr(e, "execution_time", 0),
+                            status="Failed",
+                            logger=script_log,
+                        )
+                    except Exception as history_error:
+                        script_log.warning(
+                            "Could not record failed CLI script in change history",
+                            error_type=type(history_error).__name__,
+                        )
+                raise
         else:
             # Execute SQL script via Snowflake session
             session.apply_change_script(

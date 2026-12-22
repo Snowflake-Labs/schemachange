@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file.
 - Python 3.10 support. Python 3.10 reached end of life in October 2026; stay on 4.4.x if you cannot upgrade (#488)
 
 ### Fixed
+- Preserve the CLI script error and exit code 2 if writing the Failed history row also fails
 - Versioned scripts with multiple history entries no longer show as drifted after a successful re-execution (#479)
 - Restore the configured role before recording a failed script, so the Failed row is written (#453, #480)
 - Split SQL correctly when a string contains a backslash-escaped quote, such as `'Employer\'s'` (#473, #481)

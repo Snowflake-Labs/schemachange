@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from snowflake.connector.errors import ProgrammingError
 from structlog.testing import capture_logs
 
 from schemachange.ChecksumChangedError import ChecksumChangedError
@@ -289,6 +290,25 @@ def test_reexecution_failure_stops_deployment(migration, session, cli_executor):
     if migration.format == "cli.yml":
         session.record_change_history.assert_called_once()
         assert session.record_change_history.call_args.kwargs["status"] == "Failed"
+
+
+@pytest.mark.parametrize("migration", ["cli.yml"], indirect=True)
+def test_history_write_failure_preserves_cli_error(migration, session, cli_executor):
+    session.get_script_metadata.return_value = ({}, {}, None)
+    error = CLIScriptExecutionError(migration.path.name, migration.path, "V", "command failed", exit_code=17)
+    cli_executor.side_effect = error
+    session.record_change_history.side_effect = ProgrammingError(msg="history unavailable")
+
+    with capture_logs() as logs, pytest.raises(CLIScriptExecutionError) as caught:
+        deploy(migration.config, session)
+
+    assert caught.value is error
+    session.record_change_history.assert_called_once()
+    assert session.record_change_history.call_args.kwargs["status"] == "Failed"
+    assert any(
+        log["log_level"] == "warning" and "Could not record failed CLI script in change history" in log["event"]
+        for log in logs
+    )
 
 
 @pytest.mark.parametrize("action,exit_code", [("IGNORE", 0), ("ERROR", 1)])
