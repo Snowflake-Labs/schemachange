@@ -306,7 +306,9 @@ def test_history_write_failure_preserves_cli_error(migration, session, cli_execu
     session.record_change_history.assert_called_once()
     assert session.record_change_history.call_args.kwargs["status"] == "Failed"
     assert any(
-        log["log_level"] == "warning" and "Could not record failed CLI script in change history" in log["event"]
+        log["log_level"] == "warning"
+        and "Could not record failed CLI script in change history" in log["event"]
+        and "history unavailable" in log["error_message"]
         for log in logs
     )
 

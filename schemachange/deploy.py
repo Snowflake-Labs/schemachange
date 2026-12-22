@@ -206,6 +206,7 @@ def deploy(config: DeployConfig, session: SnowflakeSession):
                         script_log.warning(
                             "Could not record failed CLI script in change history",
                             error_type=type(history_error).__name__,
+                            error_message=str(history_error),
                         )
                 raise
         else:
