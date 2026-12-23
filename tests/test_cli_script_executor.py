@@ -217,16 +217,28 @@ steps: []
             parse_cli_script(content, Path("/root"))
         assert "'steps' list cannot be empty" in str(e.value)
 
-    def test_parse_invalid_step_raises_error_with_index(self):
-        content = """
+    @pytest.mark.parametrize(
+        "step, message",
+        [
+            ("cli: snow", "Step is missing required field 'command'"),
+            ("", "Step must be a YAML dictionary"),
+            ("cli command", "Step must be a YAML dictionary"),
+            ("{cli: , command: sql}", "'cli' must be a string"),
+            ("{cli: snow, command: sql, args: }", "'args' must be a string or a list"),
+            ("{cli: snow, command: sql, env: [KEY=value]}", "'env' must be a dictionary"),
+        ],
+        ids=["missing_command", "blank", "string", "blank_cli", "blank_args", "env_list"],
+    )
+    def test_parse_invalid_step_raises_error_with_index(self, step, message):
+        content = f"""
 steps:
   - cli: snow
     command: app deploy
-  - cli: snow
+  - {step}
 """
         with pytest.raises(ValueError) as e:
             parse_cli_script(content, Path("/root"))
-        assert "Invalid step at index 1" in str(e.value)
+        assert f"Invalid step at index 1: {message}" in str(e.value)
 
 
 class TestExecuteCLIStep:
@@ -387,6 +399,29 @@ steps:
                 dry_run=False,
                 log=mock_logger,
             )
+
+    @pytest.mark.parametrize("command", ["", "[app, deploy]"], ids=["blank", "list"])
+    def test_execute_invalid_command_runs_no_steps(self, mock_script, mock_logger, command):
+        content = f"""
+steps:
+  - cli: snow
+    command: step1
+  - cli: snow
+    command: {command}
+"""
+        with patch("schemachange.cli_script_executor.subprocess.run") as mock_run:
+            mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+            with pytest.raises(ValueError) as e:
+                execute_cli_script(
+                    script=mock_script,
+                    content=content,
+                    root_folder=Path("/root"),
+                    dry_run=False,
+                    log=mock_logger,
+                )
+
+        assert "Invalid step at index 1: 'command' must be a string" in str(e.value)
+        mock_run.assert_not_called()
 
     def test_execute_step_failure_stops_execution(self, mock_script, mock_logger):
         content = """
