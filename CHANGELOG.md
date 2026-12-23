@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file.
 - Preserve the CLI script error and exit code 2 if writing the Failed history row also fails
 - Versioned scripts with multiple history entries no longer show as drifted after a successful re-execution (#479)
 - Restore the configured role before recording a failed script, so the Failed row is written (#453, #480)
+- Report malformed CLI steps by index and reject non-string commands before running earlier steps
 - Split SQL correctly when a string contains a backslash-escaped quote, such as `'Employer\'s'` (#473, #481)
 
 ### Security
