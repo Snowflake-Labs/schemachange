@@ -17,6 +17,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 - Preserve the CLI script error and exit code 2 if writing the Failed history row also fails
+- A failed CLI script's history row now records the seconds elapsed before the failure instead of 0 (#496)
 - Versioned scripts with multiple history entries no longer show as drifted after a successful re-execution (#479)
 - Restore the configured role before recording a failed script, so the Failed row is written (#453, #480)
 - Split SQL correctly when a string contains a backslash-escaped quote, such as `'Employer\'s'` (#473, #481)
