@@ -4,6 +4,8 @@ These tests cover issue #421: multi-statement SQL blocks that fail because
 the connector's execute_string() naively splits on semicolons.
 """
 
+import pytest
+
 from schemachange.sql_splitter import _find_line_comment_start, split_sql_statements
 
 
@@ -261,6 +263,26 @@ BEGIN
 END;"""
         result = split_sql_statements(sql)
         assert len(result) == 1
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "LET x INT := CASE WHEN TRUE THEN 1 ELSE 0 END;",
+            "INSERT INTO t1 SELECT CASE WHEN a = 1 THEN CASE WHEN b = 1 THEN 1 END END FROM t2;",
+            "UPDATE t1 SET a = (CASE a WHEN 1 THEN 2 END), b = case when c then 1 end;",
+            # A CASE statement can be closed by a bare END
+            "CASE WHEN x = 1 THEN INSERT INTO t1 VALUES (1); END;",
+            "CASE WHEN x = 1 THEN BEGIN INSERT INTO t1 VALUES (1); END; END CASE;",
+            "IF (x = 1) THEN y := CASE WHEN x = 1 THEN 1 END; END IF;",
+        ],
+    )
+    def test_end_of_case_does_not_close_begin(self, body):
+        procedure = f"CREATE PROCEDURE foo() RETURNS INT LANGUAGE SQL AS\nBEGIN\n    {body}\n    RETURN 1;\nEND;"
+        assert split_sql_statements(f"{procedure}\nSELECT 1;") == [procedure, "SELECT 1;"]
+
+    def test_case_outside_a_block(self):
+        sql = "SELECT CASE WHEN a THEN 1 END FROM t1;\nSELECT 2;"
+        assert split_sql_statements(sql) == ["SELECT CASE WHEN a THEN 1 END FROM t1;", "SELECT 2;"]
 
 
 class TestDollarQuoting:

@@ -30,7 +30,8 @@ _BLOCK_OPENERS = frozenset({"AS", "DO", "THEN", "ELSE", "LOOP"})
 _BEGIN_TRANSACTION_RE = re.compile(r"\bBEGIN\s+(TRANSACTION|WORK)\b", re.IGNORECASE)
 
 # END followed by these keywords closes a compound structure, NOT a BEGIN block.
-# These should not decrement begin_depth.
+# A CASE may also be closed by a bare END (always for a CASE expression, optionally
+# for a CASE statement), so open CASEs are tracked together with the BEGIN blocks.
 # Full list from Snowflake docs:
 #   END IF, END FOR, END LOOP, END WHILE, END CASE, END REPEAT
 _COMPOUND_END_RE = re.compile(r"\bEND\s+(IF|LOOP|FOR|WHILE|CASE|REPEAT)\b", re.IGNORECASE)
@@ -56,13 +57,14 @@ def _split_iter(sql_text: str) -> Iterator[str]:
       - Inside a -- line comment
       - Inside a /* block comment
 
-    In normal mode, it also tracks `begin_depth` — how many BEGIN...END blocks
-    we're nested inside. Semicolons only cause a statement split when depth == 0.
+    In normal mode, it also tracks `open_blocks` — the BEGIN...END blocks we're
+    nested inside, and the CASEs opened within them. Semicolons only cause a
+    statement split when no block is open.
     """
     pos = 0
     length = len(sql_text)
     statement_start = 0
-    begin_depth = 0
+    open_blocks: list[str] = []  # "BEGIN" or "CASE", innermost last
     in_declare_block = False  # Tracks DECLARE...BEGIN pattern
 
     # State flags — exactly one is True at a time (or all False = normal mode)
@@ -156,8 +158,8 @@ def _split_iter(sql_text: str) -> Iterator[str]:
             pos += 1
             continue
 
-        # --- Keyword detection (BEGIN / END / DECLARE) ---
-        if char.upper() in ("B", "E", "D") and _is_word_boundary(sql_text, pos):
+        # --- Keyword detection (BEGIN / CASE / END / DECLARE) ---
+        if char.upper() in ("B", "C", "E", "D") and _is_word_boundary(sql_text, pos):
             word = _read_word(sql_text, pos)
             upper_word = word.upper()
 
@@ -169,20 +171,30 @@ def _split_iter(sql_text: str) -> Iterator[str]:
 
             if upper_word == "BEGIN" and _is_word_end(sql_text, pos + 5):
                 if _is_block_begin(sql_text, pos, in_declare_block):
-                    begin_depth += 1
+                    open_blocks.append("BEGIN")
                     in_declare_block = False
                     pos += 5
                     continue
                 in_declare_block = False  # Reset even if not a block BEGIN
 
-            if upper_word == "END" and _is_word_end(sql_text, pos + 3):
-                if begin_depth > 0 and _is_block_end(sql_text, pos):
-                    begin_depth -= 1
+            if upper_word == "CASE" and open_blocks:
+                open_blocks.append("CASE")
+                pos += 4
+                continue
+
+            if upper_word == "END" and open_blocks:
+                compound_end = _COMPOUND_END_RE.match(sql_text, pos)
+                if compound_end is None:
+                    open_blocks.pop()
                     pos += 3
                     continue
+                if compound_end.group(1).upper() == "CASE" and open_blocks[-1] == "CASE":
+                    open_blocks.pop()
+                pos = compound_end.end()
+                continue
 
-        # --- Semicolon: split point only when depth == 0 and not in DECLARE ---
-        if char == ";" and begin_depth == 0 and not in_declare_block:
+        # --- Semicolon: split point only when no block is open and not in DECLARE ---
+        if char == ";" and not open_blocks and not in_declare_block:
             stmt = sql_text[statement_start : pos + 1].strip()
             if stmt and stmt != ";":
                 yield stmt
@@ -265,14 +277,6 @@ def _is_block_begin(sql_text: str, begin_pos: int, in_declare: bool) -> bool:
         return True
 
     return False
-
-
-def _is_block_end(sql_text: str, end_pos: int) -> bool:
-    """Determine if END at end_pos closes a BEGIN block (not END IF/LOOP/FOR/WHILE/CASE)."""
-    after = sql_text[end_pos : end_pos + 15]
-    if _COMPOUND_END_RE.match(after):
-        return False
-    return True
 
 
 def _get_preceding_word(text: str, pos: int) -> str:
