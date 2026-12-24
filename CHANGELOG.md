@@ -4,20 +4,22 @@ All notable changes to this project will be documented in this file.
 *The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).*
 
 ## [Unreleased]
+
+## [4.5.0] - 2026-12-28
 ### Added
-- `--checksum-changed-action` (`IGNORE`, `ERROR`, `EXECUTE`) to control changed, already-applied versioned scripts. Default is `IGNORE`; `EXECUTE` requires `--out-of-order` (#349, #479)
-- Support for `snowflake-connector-python` 5.x (#478)
+- `--checksum-changed-action` (`IGNORE`, `ERROR`, `EXECUTE`) to control changed, already-applied versioned scripts. Default is `IGNORE`; `EXECUTE` requires `--out-of-order` (#349, #479 by [@joshcazalas](https://github.com/joshcazalas))
+- Support for `snowflake-connector-python` 5.x (#478 by [@afeld](https://github.com/afeld))
 - Document key-pair authentication with key content via SNOWFLAKE_PRIVATE_KEY (#252, #485)
 
 ### Changed
 - Network errors under connector 5.x are reported as `DatabaseError` instead of `HttpError`. The exit code is still 3 (#478)
-- structlog no longer has an upper version bound (`structlog>=24.1.0`), so new structlog releases install without waiting for a schemachange update (#493)
+- structlog no longer has an upper version bound (`structlog>=24.1.0`), so new structlog releases install without waiting for a schemachange update (#486 by [@itzzdev09](https://github.com/itzzdev09), #493)
 
 ### Removed
 - Python 3.10 support. Python 3.10 reached end of life in October 2026; stay on 4.4.x if you cannot upgrade (#488)
 
 ### Fixed
-- Preserve the CLI script error and exit code 2 if writing the Failed history row also fails
+- Preserve the CLI script error and exit code 2 if writing the Failed history row also fails (#494 by [@greglum](https://github.com/greglum))
 - A failed CLI script's history row now records the seconds elapsed before the failure instead of 0 (#496)
 - Versioned scripts with multiple history entries no longer show as drifted after a successful re-execution (#479)
 - Restore the configured role before recording a failed script, so the Failed row is written (#453, #480)
@@ -27,6 +29,10 @@ All notable changes to this project will be documented in this file.
 ### Security
 - Raised the minimum `snowflake-connector-python` to 4.8.1 to exclude releases with known CVEs, including CVE-2026-15925 (#488)
 - Private key content set through `SNOWFLAKE_PRIVATE_KEY` or YAML `private-key` appeared in `--log-level DEBUG` output; it is now redacted (#484, #252)
+
+### Maintenance
+- Releases are now published to PyPI with Trusted Publishing (OIDC), and the files carry PEP 740 attestations, instead of a long-lived API token (#471, #472)
+- Documented how to keep literal `{{ }}` out of Jinja rendering with a `{% raw %}` block, for example in JavaScript UDFs (#483)
 
 ## [4.4.0] - 2026-10-23
 ### Added
