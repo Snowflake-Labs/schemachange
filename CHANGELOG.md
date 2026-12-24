@@ -30,6 +30,10 @@ All notable changes to this project will be documented in this file.
 - Raised the minimum `snowflake-connector-python` to 4.8.1 to exclude releases with known CVEs, including CVE-2026-15925 (#488)
 - Private key content set through `SNOWFLAKE_PRIVATE_KEY` or YAML `private-key` appeared in `--log-level DEBUG` output; it is now redacted (#484, #252)
 
+### Maintenance
+- Releases are now published to PyPI with Trusted Publishing (OIDC), and the files carry PEP 740 attestations, instead of a long-lived API token (#471, #472)
+- Documented how to keep literal `{{ }}` out of Jinja rendering with a `{% raw %}` block, for example in JavaScript UDFs (#483)
+
 ## [4.4.0] - 2026-10-23
 ### Added
 - **BEGIN/END-aware SQL statement splitter** ([#444](https://github.com/Snowflake-Labs/schemachange/pull/444) by [@sfc-gh-swalia](https://github.com/sfc-gh-swalia)): Stored procedures, tasks, and anonymous blocks with `BEGIN...END` now execute correctly without needing `$$...$$` workarounds. The new splitter respects block nesting, `DECLARE...BEGIN` patterns, dollar-quoted blocks, string literals, and comments. Resolves #421 and 11 related issues (#29, #124, #135, #138, #171, #203, #212, #253, #262, #270, #393).
