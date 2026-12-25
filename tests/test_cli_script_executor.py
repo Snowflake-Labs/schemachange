@@ -17,7 +17,10 @@ from schemachange.cli_script_executor import (
     parse_cli_script,
 )
 from schemachange.CLIScriptExecutionError import CLIScriptExecutionError
+from schemachange.config.DeployConfig import DeployConfig
+from schemachange.deploy import deploy
 from schemachange.session.Script import VersionedCLIScript
+from schemachange.session.SnowflakeSession import SnowflakeSession
 
 # Mock snow path for tests
 MOCK_SNOW_PATH = "/usr/local/bin/snow"
@@ -414,8 +417,73 @@ steps:
         # Should fail on first step
         assert e.value.step_index == 0
 
+    def test_failed_script_reports_elapsed_time(self, mock_script, mock_logger):
+        content = """
+steps:
+  - cli: snow
+    command: first
+  - cli: snow
+    command: second
+"""
+        ok = MagicMock(returncode=0, stdout="", stderr="")
+        failed = MagicMock(returncode=3, stdout="", stderr="boom")
+        clock = MagicMock()
+        clock.time.side_effect = [100.0, 107.4]  # start of the steps, then the failure
+
+        with (
+            patch("schemachange.cli_script_executor.time", clock),
+            patch("schemachange.cli_script_executor.subprocess.run", side_effect=[ok, failed]),
+            pytest.raises(CLIScriptExecutionError) as e,
+        ):
+            execute_cli_script(
+                script=mock_script,
+                content=content,
+                root_folder=Path("/root"),
+                dry_run=False,
+                log=mock_logger,
+            )
+
+        assert e.value.step_index == 1
+        assert e.value.execution_time == 7
+
+
+class TestDeployRecordsFailedCLIScriptTime:
+    def test_failed_history_row_has_elapsed_time(self, tmp_path):
+        (tmp_path / "V1.0.0__deploy.cli.yml").write_text(
+            "steps:\n  - cli: snow\n    command: first\n  - cli: snow\n    command: second\n"
+        )
+        session = MagicMock(spec=SnowflakeSession)
+        session.get_script_metadata.return_value = ({}, {}, None)
+        session.change_history_table = MagicMock(fully_qualified="DB.SCHEMA.CHANGE_HISTORY")
+        session.account = session.role = session.warehouse = session.database = session.schema = "X"
+        clock = MagicMock()
+        clock.time.side_effect = [100.0, 107.4]
+        ok = MagicMock(returncode=0, stdout="", stderr="")
+        failed = MagicMock(returncode=3, stdout="", stderr="boom")
+
+        with (
+            patch("schemachange.cli_script_executor.time", clock),
+            patch("schemachange.cli_script_executor.subprocess.run", side_effect=[ok, failed]),
+            pytest.raises(CLIScriptExecutionError),
+        ):
+            deploy(DeployConfig(root_folder=tmp_path), session)
+
+        recorded = session.record_change_history.call_args.kwargs
+        assert recorded["status"] == "Failed"
+        assert recorded["execution_time"] == 7
+
 
 class TestCLIScriptExecutionError:
+    def test_execution_time_defaults_to_zero(self):
+        error = CLIScriptExecutionError(
+            script_name="V1.0.0__deploy.cli.yml",
+            script_path=Path("/scripts/V1.0.0__deploy.cli.yml"),
+            script_type="V",
+            error_message="Command failed",
+        )
+
+        assert error.execution_time == 0
+
     def test_error_message_includes_step_info(self):
         error = CLIScriptExecutionError(
             script_name="V1.0.0__deploy.cli.yml",

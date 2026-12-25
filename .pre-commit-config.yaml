@@ -22,7 +22,7 @@ repos:
     rev: v3.19.0
     hooks:
       - id: pyupgrade
-        args: [ --py310-plus ]
+        args: [ --py311-plus ]
   - repo: https://github.com/astral-sh/ruff-pre-commit
     # Ruff version - should match or be close to version in pyproject.toml
     rev: v0.14.5

@@ -26,6 +26,7 @@ class CLIScriptExecutionError(Exception):
         stderr: str | None = None,
         step_index: int | None = None,
         original_exception: Exception | None = None,
+        execution_time: int = 0,
     ):
         """
         Initialize CLIScriptExecutionError with rich context.
@@ -42,6 +43,7 @@ class CLIScriptExecutionError(Exception):
             stderr: Captured stderr from the process
             step_index: Index of the step that failed (0-based)
             original_exception: The original exception that was raised
+            execution_time: Seconds elapsed before the failure, recorded in the change history
         """
         self.script_name = script_name
         self.script_path = script_path
@@ -54,6 +56,7 @@ class CLIScriptExecutionError(Exception):
         self.stderr = stderr
         self.step_index = step_index
         self.original_exception = original_exception
+        self.execution_time = execution_time
 
         # Create user-friendly message
         step_info = f" (step {step_index + 1})" if step_index is not None else ""
