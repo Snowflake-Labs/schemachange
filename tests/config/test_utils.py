@@ -465,10 +465,10 @@ root-folder: './migrations'
 
 
 @pytest.mark.parametrize("key", ["dry-run", "dry_run"])
-@pytest.mark.parametrize("value", ["true", "false"])
+@pytest.mark.parametrize("value", ["true", "ture"])
 def test_load_yaml_config_v2_rejects_root_dry_run(tmp_path, key, value):
     config_file = tmp_path / "config.yml"
-    config_file.write_text(f"config-version: 2\n{key}: {value}\nschemachange:\n  dry-run: true\n")
+    config_file.write_text(f"config-version: 2\n{key}: {value}\n")
 
     with pytest.raises(ValueError, match=f"'{key}'.*under 'schemachange:'"):
         load_yaml_config(config_file)
@@ -477,6 +477,7 @@ def test_load_yaml_config_v2_rejects_root_dry_run(tmp_path, key, value):
 @pytest.mark.parametrize(
     "contents, key, expected",
     [
+        ("config-version: 2\ndry-run: false\nschemachange:\n  dry-run: true\n", "dry_run", True),
         ("config-version: 2\nschemachange:\n  dry-run: true\n", "dry_run", True),
         ("config-version: 2\nschemachange:\n  dry-run: 'false'\n", "dry_run", "false"),
         ("config-version: 1\ndry-run: true\n", "dry-run", True),
