@@ -458,6 +458,7 @@ The structure of the `CHANGE_HISTORY` table is as follows:
 | STATUS         | VARCHAR       | Success                            |
 | INSTALLED_BY   | VARCHAR       | SNOWFLAKE_USER                     |
 | INSTALLED_ON   | TIMESTAMP_LTZ | 2020-03-17 12:54:33.056 -0700      |
+| QUERY_TAG | VARCHAR | schemachange 4.4.0;V1__create.sql |
 
 A new row will be added to this table every time a change script has been applied to the database. Both SQL scripts (`.sql`) and CLI migration scripts (`.cli.yml`) are tracked in this table. schemachange will use
 this table to identify which changes have been applied to the database and will not apply the same version more than
@@ -477,9 +478,39 @@ CREATE TABLE IF NOT EXISTS SCHEMACHANGE.CHANGE_HISTORY
     EXECUTION_TIME NUMBER,
     STATUS         VARCHAR,
     INSTALLED_BY   VARCHAR,
-    INSTALLED_ON   TIMESTAMP_LTZ
+    INSTALLED_ON   TIMESTAMP_LTZ,
+    QUERY_TAG      VARCHAR
 )
 ```
+
+**Query tags in change history**
+
+New change history tables include a nullable `QUERY_TAG` column.
+For non-empty SQL migration scripts, schemachange records the query tag
+assigned to the script execution, including the deployment tag and script name.
+This applies to successful and failed migrations when history is recorded.
+
+Existing history tables without `QUERY_TAG` remain supported.
+Schemachange does not automatically alter existing tables.
+
+An authorized administrator can optionally enable query-tag recording
+on an existing history table:
+
+```sql
+ALTER TABLE METADATA.SCHEMACHANGE.CHANGE_HISTORY
+    ADD COLUMN IF NOT EXISTS QUERY_TAG VARCHAR;
+```
+
+Replace the example table name with your configured change history table.
+Historical records retain NULL query-tag values.
+
+Empty SQL scripts and CLI migration history records have NULL query-tag values.
+Dry runs do not write history records.
+
+The recorded tag is the tag assigned before SQL execution. It does not
+track subsequent query-tag changes made within migration scripts.
+Avoid including sensitive information in query tags.
+
 
 ## Authentication
 

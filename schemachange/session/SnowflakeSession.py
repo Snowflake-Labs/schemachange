@@ -149,6 +149,7 @@ class SnowflakeSession:
         # Store final merged session parameters that were passed to connect()
         # (already merged in get_merged_config with CLI > ENV > YAML > connections.toml precedence)
         self.session_parameters = explicit_params.get("session_parameters", {})
+        self._change_history_has_query_tag = False
 
         # Initialize session context by executing USE commands for role, warehouse, database, schema
         # This ensures the warehouse is active before any queries are executed
@@ -297,11 +298,17 @@ class SnowflakeSession:
         # This should only ever return 0 or 1 rows
         query = f"""\
             SELECT
-                CREATED,
-                LAST_ALTERED
-            FROM {self.change_history_table.database_name}.INFORMATION_SCHEMA.TABLES
-            WHERE TABLE_SCHEMA = REPLACE('{self.change_history_table.schema_name}','\"','')
-                AND TABLE_NAME = REPLACE('{self.change_history_table.table_name}','\"','')
+                T.CREATED,
+                T.LAST_ALTERED,
+                C.COLUMN_NAME IS NOT NULL AS HAS_QUERY_TAG
+            FROM {self.change_history_table.database_name}.INFORMATION_SCHEMA.TABLES T
+            LEFT JOIN {self.change_history_table.database_name}.INFORMATION_SCHEMA.COLUMNS C
+                ON T.TABLE_CATALOG = C.TABLE_CATALOG
+                AND T.TABLE_SCHEMA = C.TABLE_SCHEMA
+                AND T.TABLE_NAME = C.TABLE_NAME
+                AND C.COLUMN_NAME = 'QUERY_TAG'
+            WHERE T.TABLE_SCHEMA = REPLACE('{self.change_history_table.schema_name}','\"','')
+                AND T.TABLE_NAME = REPLACE('{self.change_history_table.table_name}','\"','')
         """
         results = self.execute_snowflake_query(query=dedent(query), logger=self.logger)
 
@@ -311,6 +318,7 @@ class SnowflakeSession:
             for row in cursor:
                 change_history_metadata["created"] = row[0]
                 change_history_metadata["last_altered"] = row[1]
+                change_history_metadata["has_query_tag"] = bool(row[2])
 
         return change_history_metadata
 
@@ -353,7 +361,8 @@ class SnowflakeSession:
                 EXECUTION_TIME NUMBER,
                 STATUS VARCHAR,
                 INSTALLED_BY VARCHAR,
-                INSTALLED_ON TIMESTAMP_LTZ
+                INSTALLED_ON TIMESTAMP_LTZ,
+                QUERY_TAG VARCHAR
             )
         """
         if dry_run:
@@ -367,6 +376,7 @@ class SnowflakeSession:
 
     def change_history_table_exists(self, create_change_history_table: bool, dry_run: bool) -> bool:
         change_history_metadata = self.fetch_change_history_metadata()
+        self._change_history_has_query_tag = change_history_metadata.get("has_query_tag", False)
         if change_history_metadata:
             self.logger.info(
                 f"Using existing change history table {self.change_history_table.fully_qualified}",
@@ -380,6 +390,8 @@ class SnowflakeSession:
             self.create_change_history_table(dry_run=dry_run)
             if dry_run:
                 return False
+            # CREATE TABLE IF NOT EXISTS may find an existing table.
+            self._change_history_has_query_tag = self.fetch_change_history_metadata().get("has_query_tag", False)
             self.logger.info("Created change history table")
             return True
         else:
@@ -396,6 +408,7 @@ class SnowflakeSession:
             raise ValueError("change_history_table is required for deployment operations")
         # Check if change history table exists
         change_history_metadata = self.fetch_change_history_metadata()
+        self._change_history_has_query_tag = change_history_metadata.get("has_query_tag", False)
         table_exists = bool(change_history_metadata)  # Empty dict {} is falsy, non-empty is truthy
 
         # If table doesn't exist, check if we should create it
@@ -498,14 +511,15 @@ class SnowflakeSession:
 
         self.execute_snowflake_query("\n".join(reset_query), logger=logger)
 
-    def reset_query_tag(self, logger: structlog.BoundLogger, extra_tag=None):
+    def reset_query_tag(self, logger: structlog.BoundLogger, extra_tag=None) -> str:
         query_tag = self.session_parameters["QUERY_TAG"]
         if extra_tag:
             query_tag += f";{extra_tag}"
 
-        # Escape single quotes to prevent SQL injection via user-controlled config values
-        safe_query_tag = query_tag.replace("'", "''")
+        # Escape backslashes and single quotes to preserve the literal query tag
+        safe_query_tag = query_tag.replace("\\", "\\\\").replace("'", "''")
         self.execute_snowflake_query(f"ALTER SESSION SET QUERY_TAG = '{safe_query_tag}'", logger=logger)
+        return query_tag
 
     def apply_change_script(
         self,
@@ -536,12 +550,13 @@ class SnowflakeSession:
         if checksum is None:
             checksum = hashlib.sha224(script_content.encode("utf-8")).hexdigest()
         execution_time = 0
+        script_query_tag: str | None = None
 
         # Execute the contents of the script
         if len(script_content) > 0:
             start = time.time()
             self.reset_session(logger=logger)
-            self.reset_query_tag(extra_tag=script.name, logger=logger)
+            script_query_tag = self.reset_query_tag(extra_tag=script.name, logger=logger)
             try:
                 self.execute_snowflake_query(query=script_content, logger=logger)
             except snowflake.connector.errors.ProgrammingError as e:
@@ -565,6 +580,7 @@ class SnowflakeSession:
                     execution_time=execution_time,
                     status="Failed",
                     logger=logger,
+                    query_tag=script_query_tag,
                 )
 
                 raise ScriptExecutionError(
@@ -597,6 +613,7 @@ class SnowflakeSession:
                     execution_time=execution_time,
                     status="Failed",
                     logger=logger,
+                    query_tag=script_query_tag,
                 )
 
                 raise ScriptExecutionError(
@@ -627,6 +644,7 @@ class SnowflakeSession:
                     execution_time=execution_time,
                     status="Failed",
                     logger=logger,
+                    query_tag=script_query_tag,
                 )
 
                 raise ScriptExecutionError(
@@ -648,6 +666,7 @@ class SnowflakeSession:
             execution_time=execution_time,
             status="Success",
             logger=logger,
+            query_tag=script_query_tag,
         )
 
     def record_change_history(
@@ -662,6 +681,7 @@ class SnowflakeSession:
         execution_time: int,
         status: str,
         logger: structlog.BoundLogger,
+        query_tag: str | None = None,
     ) -> None:
         """
         Record a script execution in the change history table.
@@ -675,9 +695,16 @@ class SnowflakeSession:
             execution_time: Execution time in seconds
             status: Execution status (e.g., "Success")
             logger: Logger instance for this operation
+            query_tag: Query tag assigned to the script execution
         """
         if self.change_history_table is None:
             raise ValueError("change_history_table is required for deployment operations")
+
+        query_tag_column = ""
+        query_tag_placeholder = ""
+        if self._change_history_has_query_tag:
+            query_tag_column = ",\n                QUERY_TAG"
+            query_tag_placeholder = ", %s"
 
         query = f"""\
             INSERT INTO {self.change_history_table.fully_qualified} (
@@ -689,8 +716,8 @@ class SnowflakeSession:
                 EXECUTION_TIME,
                 STATUS,
                 INSTALLED_BY,
-                INSTALLED_ON
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                INSTALLED_ON{query_tag_column}
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP{query_tag_placeholder})
         """
         params = (
             getattr(script, "version", ""),
@@ -702,5 +729,8 @@ class SnowflakeSession:
             status,
             self.user,
         )
+        if self._change_history_has_query_tag:
+            params += (query_tag,)
+
         logger.debug("Recording change history", params=params)
         self._execute_parameterized(dedent(query), params, logger)
