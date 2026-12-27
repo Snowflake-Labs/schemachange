@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import datetime
+
 import pytest
 
 from schemachange.config.utils import get_config_secrets
@@ -149,3 +151,21 @@ def test_empty_lines_in_multiline_secret_are_handled():
     assert "line1" in results
     assert "line2" in results
     assert "line3" in results
+
+
+def test_non_string_secrets_are_extracted_as_strings():
+    config_vars = {
+        "secret_pin": 1234,
+        "secret_date": datetime.date(2026, 1, 2),
+        "use_secret_store": True,
+        "secret_unset": None,
+        "port": 443,
+    }
+
+    assert get_config_secrets(config_vars) == {"1234", "2026-01-02"}
+
+
+def test_secrets_in_lists_are_extracted():
+    config_vars = {"secret_keys": ["key_1", 2], "secrets": {"nested": [["key_3"], {"id": "key_4"}]}}
+
+    assert get_config_secrets(config_vars) == {"key_1", "2", "key_3", "key_4"}

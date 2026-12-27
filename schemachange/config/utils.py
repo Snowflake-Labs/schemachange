@@ -86,6 +86,15 @@ def get_config_secrets(
                     child_of_secrets = True
                 extracted_secrets = extracted_secrets | inner_extract_dictionary_secrets(value, child_of_secrets)
             elif child_of_secrets or "SECRET" in key.upper():
+                if isinstance(value, list):
+                    items = {str(index): item for index, item in enumerate(value)}
+                    extracted_secrets |= inner_extract_dictionary_secrets(items, child_of_secrets=True)
+                    continue
+                if value is None or isinstance(value, bool):
+                    continue
+                # YAML and JSON also give numbers and dates. Log values are redacted as strings.
+                value = str(value)
+
                 # Store multiple representations of the secret to handle different serialization formats
                 # This fixes issue #237 where multi-line secrets weren't redacted due to YAML serialization
 
