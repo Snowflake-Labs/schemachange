@@ -152,14 +152,19 @@ class TestSnowflakeSession:
         session.con.rollback.assert_called_once()
         session.con.commit.assert_not_called()
 
-    def test_fetch_change_history_metadata_exists(self, session: SnowflakeSession):
+    @pytest.mark.parametrize("has_query_tag", [False, True])
+    def test_fetch_change_history_metadata_exists(self, session: SnowflakeSession, has_query_tag: bool):
         # Initialization runs its USE commands through execute_string; queries run through cursor.execute
-        cursor = cursor_returning([["created", "last_altered"]])
+        cursor = cursor_returning([["created", "last_altered", has_query_tag]])
         session.con.cursor.return_value = cursor
 
         result = session.fetch_change_history_metadata()
 
-        assert result == {"created": "created", "last_altered": "last_altered"}
+        assert result == {
+            "created": "created",
+            "last_altered": "last_altered",
+            "has_query_tag": has_query_tag,
+        }
         assert cursor.execute.call_count == 1
 
     def test_fetch_change_history_metadata_does_not_exist(self, session: SnowflakeSession):
@@ -1041,6 +1046,273 @@ class TestSnowflakeSession:
 
                 mock_record.assert_called_once()
                 assert mock_record.call_args.kwargs["checksum"] == expected_checksum
+
+    @pytest.mark.parametrize(
+        "has_query_tag,query_tag",
+        [
+            (False, "deployment;script"),
+            (True, "deployment;script's-name"),
+            (True, None),
+        ],
+    )
+    def test_record_change_history_optional_query_tag(
+        self, session: SnowflakeSession, monkeypatch, has_query_tag, query_tag
+    ):
+        from types import SimpleNamespace
+
+        session._change_history_has_query_tag = has_query_tag
+
+        script = SimpleNamespace(
+            version="1.0.0",
+            description="Synthetic migration",
+            name="V1.0.0__migration.sql",
+            type="V",
+        )
+
+        captured = []
+
+        def capture(query, params, logger):
+            captured.append((query, params))
+
+        monkeypatch.setattr(session, "_execute_parameterized", capture)
+
+        session.record_change_history(
+            script=script,
+            checksum="synthetic_checksum",
+            execution_time=1,
+            status="Success",
+            logger=session.logger,
+            query_tag=query_tag,
+        )
+
+        assert len(captured) == 1
+
+        query, params = captured[0]
+
+        if has_query_tag:
+            assert "QUERY_TAG" in query
+            assert query.count("%s") == 9
+            assert len(params) == 9
+            assert params[-1] == query_tag
+        else:
+            assert "QUERY_TAG" not in query
+            assert query.count("%s") == 8
+            assert len(params) == 8
+
+        if query_tag is not None:
+            assert query_tag not in query
+
+    @pytest.mark.parametrize("has_query_tag", [False, True])
+    @pytest.mark.parametrize(
+        "outcome",
+        [
+            "success",
+            "programming_error",
+            "database_error",
+            "operational_error",
+            "unexpected_error",
+            "empty",
+            "dry_run",
+        ],
+    )
+    def test_apply_change_script_records_query_tag(
+        self, session: SnowflakeSession, monkeypatch, has_query_tag, outcome
+    ):
+        from pathlib import Path
+        from types import SimpleNamespace
+
+        from snowflake.connector.errors import (
+            DatabaseError,
+            OperationalError,
+            ProgrammingError,
+        )
+
+        from schemachange.ScriptExecutionError import ScriptExecutionError
+
+        base_tag = "existing;schemachange 4.4.0;deployment"
+
+        session.session_parameters["QUERY_TAG"] = base_tag
+        session._change_history_has_query_tag = has_query_tag
+
+        script = SimpleNamespace(
+            version="1.0.0",
+            description="Synthetic SQL migration",
+            name="V1.0.0__script's_name.sql",
+            type="V",
+            type_desc="versioned",
+            file_path=Path("V1.0.0__migration.sql"),
+        )
+
+        statements = []
+        history = []
+
+        errors = {
+            "programming_error": ProgrammingError("synthetic SQL error"),
+            "database_error": DatabaseError("synthetic database error"),
+            "operational_error": OperationalError("synthetic connection error"),
+            "unexpected_error": RuntimeError("synthetic unexpected error"),
+        }
+
+        def execute(query, logger):
+            statements.append(query)
+
+            if query == "SELECT 1" and outcome in errors:
+                raise errors[outcome]
+
+            return []
+
+        def capture(query, params, logger):
+            history.append((query, params))
+
+        monkeypatch.setattr(session, "reset_session", lambda logger: None)
+        monkeypatch.setattr(session, "execute_snowflake_query", execute)
+        monkeypatch.setattr(session, "_execute_parameterized", capture)
+
+        kwargs = {
+            "script": script,
+            "script_content": "" if outcome == "empty" else "SELECT 1",
+            "dry_run": outcome == "dry_run",
+            "logger": session.logger,
+        }
+
+        if outcome in errors:
+            with pytest.raises(ScriptExecutionError):
+                session.apply_change_script(**kwargs)
+        else:
+            session.apply_change_script(**kwargs)
+
+        if outcome == "dry_run":
+            assert statements == []
+            assert history == []
+            return
+
+        assert len(history) == 1
+
+        query, params = history[0]
+
+        expected_status = "Failed" if outcome in errors else "Success"
+
+        assert params[6] == expected_status
+
+        expected_tag = None if outcome == "empty" else f"{base_tag};{script.name}"
+
+        if has_query_tag:
+            assert "QUERY_TAG" in query
+            assert len(params) == 9
+            assert params[-1] == expected_tag
+        else:
+            assert "QUERY_TAG" not in query
+            assert len(params) == 8
+
+        if outcome == "empty":
+            assert statements == []
+        else:
+            escaped_tag = expected_tag.replace("'", "''")
+            assert statements[0] == f"ALTER SESSION SET QUERY_TAG = '{escaped_tag}'"
+
+        if outcome == "success":
+            assert statements[-1] == f"ALTER SESSION SET QUERY_TAG = '{base_tag}'"
+
+        assert session.session_parameters["QUERY_TAG"] == base_tag
+
+    @pytest.mark.parametrize("has_query_tag", [False, True])
+    def test_existing_history_table_query_tag_support(self, session: SnowflakeSession, monkeypatch, has_query_tag):
+        monkeypatch.setattr(
+            session,
+            "fetch_change_history_metadata",
+            lambda: {
+                "created": "created",
+                "last_altered": "last_altered",
+                "has_query_tag": has_query_tag,
+            },
+        )
+
+        monkeypatch.setattr(session, "fetch_versioned_scripts", lambda: ({}, None))
+        monkeypatch.setattr(session, "fetch_repeatable_scripts", lambda: {})
+
+        session._change_history_has_query_tag = not has_query_tag
+
+        session.get_script_metadata(
+            create_change_history_table=False,
+            dry_run=False,
+        )
+
+        assert session._change_history_has_query_tag is has_query_tag
+
+    @pytest.mark.parametrize(
+        "dry_run,has_query_tag",
+        [
+            (False, True),
+            (False, False),
+            (True, False),
+        ],
+    )
+    def test_new_history_table_query_tag_support(self, session: SnowflakeSession, monkeypatch, dry_run, has_query_tag):
+        responses = iter(
+            [
+                {},
+                {},
+                {"has_query_tag": has_query_tag},
+            ]
+        )
+
+        metadata_calls = []
+        statements = []
+
+        def fetch_metadata():
+            metadata_calls.append(True)
+            return next(responses)
+
+        def execute(query, logger):
+            statements.append(query)
+            return []
+
+        monkeypatch.setattr(session, "fetch_change_history_metadata", fetch_metadata)
+        monkeypatch.setattr(session, "change_history_schema_exists", lambda: True)
+        monkeypatch.setattr(session, "execute_snowflake_query", execute)
+
+        session.get_script_metadata(
+            create_change_history_table=True,
+            dry_run=dry_run,
+        )
+
+        assert session._change_history_has_query_tag is has_query_tag
+
+        if dry_run:
+            assert statements == []
+            assert len(metadata_calls) == 2
+        else:
+            assert len(statements) == 1
+            assert "QUERY_TAG VARCHAR" in statements[0]
+            assert len(metadata_calls) == 3
+
+    @pytest.mark.parametrize(
+        "tag,escaped",
+        [
+            (r"native\new\tag", r"native\\new\\tag"),
+            ("owner's-tag", "owner''s-tag"),
+            (r"owner's\new", r"owner''s\\new"),
+            ("trailing\\", "trailing\\\\"),
+        ],
+    )
+    def test_reset_query_tag_preserves_literal_characters(self, session: SnowflakeSession, monkeypatch, tag, escaped):
+        session.session_parameters["QUERY_TAG"] = tag
+
+        statements = []
+
+        def execute(query, logger):
+            statements.append(query)
+
+        monkeypatch.setattr(session, "execute_snowflake_query", execute)
+
+        assigned = session.reset_query_tag(
+            logger=session.logger,
+            extra_tag="script",
+        )
+
+        assert assigned == f"{tag};script"
+        assert statements == [f"ALTER SESSION SET QUERY_TAG = '{escaped};script'"]
+        assert session.session_parameters["QUERY_TAG"] == tag
 
     def test_record_change_history_logs_params_at_debug(self):
         """Verify record_change_history emits a debug log with bind params for debuggability."""
