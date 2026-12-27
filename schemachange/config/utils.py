@@ -362,18 +362,18 @@ def _parse_yaml_v2(raw_config: dict) -> dict[str, Any]:
     """
     import warnings
 
+    for key in ("dry-run", "dry_run"):
+        if key in raw_config:
+            raise ValueError(f"Misplaced '{key}' at the root of a version 2 config. Move it under 'schemachange:'.")
+
     config = {}
 
-    # Extract schemachange section
     schemachange_section = raw_config.get("schemachange", {})
     if schemachange_section:
-        # Flatten schemachange parameters to root level
-        # Convert kebab-case to snake_case for Python parameter names
         for key, value in schemachange_section.items():
             snake_case_key = key.replace("-", "_")
             config[snake_case_key] = value
 
-    # Extract snowflake section
     snowflake_section = raw_config.get("snowflake", {})
     if snowflake_section:
         # Check for sensitive parameters in YAML (security warning)
@@ -406,12 +406,9 @@ def _parse_yaml_v2(raw_config: dict) -> dict[str, Any]:
             )
             warnings.warn(warning_msg, UserWarning, stacklevel=4)
 
-        # Store snowflake parameters for pass-through to connector
-        # These will be handled separately in get_merged_config
         # Keep kebab-case as-is since Snowflake connector might expect it
         config["additional_snowflake_params"] = snowflake_section
 
-    # Keep config-version in the flattened config
     if "config-version" in raw_config:
         config["config-version"] = raw_config["config-version"]
 
@@ -932,7 +929,6 @@ def get_schemachange_config_from_env() -> dict:
 
     env_config = {}
 
-    # String parameters
     string_params = {
         "SCHEMACHANGE_ROOT_FOLDER": "root_folder",
         "SCHEMACHANGE_MODULES_FOLDER": "modules_folder",
@@ -962,7 +958,6 @@ def get_schemachange_config_from_env() -> dict:
         if snowflake_conn_name:
             env_config["connection_name"] = snowflake_conn_name
 
-    # Boolean parameters
     bool_params = {
         "SCHEMACHANGE_CREATE_CHANGE_HISTORY_TABLE": "create_change_history_table",
         "SCHEMACHANGE_AUTOCOMMIT": "autocommit",
@@ -974,10 +969,14 @@ def get_schemachange_config_from_env() -> dict:
     for env_var, param_name in bool_params.items():
         value = os.getenv(env_var)
         if value:
-            # Convert string to boolean
-            env_config[param_name] = value.lower() in ("true", "1", "yes", "on")
+            normalized = value.lower()
+            env_config[param_name] = normalized in ("true", "1", "yes", "on")
+            # A mistyped dry-run value must not fall back to a real deployment
+            if param_name == "dry_run" and not env_config[param_name] and normalized not in ("false", "0", "no", "off"):
+                raise ValueError(
+                    f"Invalid value in {env_var}: {value!r}. Valid values are: true/false, 1/0, yes/no, on/off"
+                )
 
-    # JSON parameter (vars)
     vars_value = os.getenv("SCHEMACHANGE_VARS")
     if vars_value:
         try:
@@ -985,7 +984,6 @@ def get_schemachange_config_from_env() -> dict:
         except json.JSONDecodeError as e:
             raise ValueError(f"Invalid JSON in SCHEMACHANGE_VARS environment variable: {e}") from e
 
-    # Log level parameter (string to int conversion)
     log_level_value = os.getenv("SCHEMACHANGE_LOG_LEVEL")
     if log_level_value:
         log_level_map = {
@@ -1004,7 +1002,6 @@ def get_schemachange_config_from_env() -> dict:
                 f"Valid values are: DEBUG, INFO, WARNING, ERROR, CRITICAL"
             )
 
-    # Checksum changed action parameter (string to enum conversion)
     checksum_action_value = os.getenv("SCHEMACHANGE_CHECKSUM_CHANGED_ACTION")
     if checksum_action_value is not None:
         checksum_action_upper = checksum_action_value.upper()

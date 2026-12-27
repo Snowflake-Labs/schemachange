@@ -9,6 +9,7 @@ import pytest
 from schemachange.config.utils import (
     _parse_yaml_v2,
     get_connections_toml_session_parameters,
+    get_schemachange_config_from_env,
     get_snowflake_account,
     get_snowflake_authenticator,
     get_snowflake_connections_file_path,
@@ -461,6 +462,55 @@ root-folder: './migrations'
 
     with pytest.raises(ValueError, match="Unsupported config-version: 99"):
         load_yaml_config(config_file)
+
+
+@pytest.mark.parametrize("key", ["dry-run", "dry_run"])
+@pytest.mark.parametrize("value", ["true", "false"])
+def test_load_yaml_config_v2_rejects_root_dry_run(tmp_path, key, value):
+    config_file = tmp_path / "config.yml"
+    config_file.write_text(f"config-version: 2\n{key}: {value}\nschemachange:\n  dry-run: true\n")
+
+    with pytest.raises(ValueError, match=f"'{key}'.*under 'schemachange:'"):
+        load_yaml_config(config_file)
+
+
+@pytest.mark.parametrize(
+    "contents, key, expected",
+    [
+        ("config-version: 2\nschemachange:\n  dry-run: true\n", "dry_run", True),
+        ("config-version: 2\nschemachange:\n  dry-run: 'false'\n", "dry_run", "false"),
+        ("config-version: 1\ndry-run: true\n", "dry-run", True),
+        ("config-version: 1\ndry-run: 'false'\n", "dry-run", "false"),
+    ],
+)
+def test_load_yaml_config_preserves_valid_dry_run(tmp_path, contents, key, expected):
+    """Quoted "false" stays a (truthy) string, so a run that was dry before stays dry."""
+    config_file = tmp_path / "config.yml"
+    config_file.write_text(contents)
+
+    assert load_yaml_config(config_file)[key] == expected
+
+
+@pytest.mark.parametrize("value", ["true ", " false", "   ", "y", "ture"])
+def test_env_dry_run_rejects_invalid_value(value):
+    with mock.patch.dict(os.environ, {"SCHEMACHANGE_DRY_RUN": value}, clear=True):
+        with pytest.raises(ValueError, match=f"SCHEMACHANGE_DRY_RUN: {value!r}"):
+            get_schemachange_config_from_env()
+
+
+@pytest.mark.parametrize(
+    "env_vars, expected",
+    [
+        *[({"SCHEMACHANGE_DRY_RUN": v}, {"dry_run": True}) for v in ("true", "TRUE", "yes", "1", "On")],
+        *[({"SCHEMACHANGE_DRY_RUN": v}, {"dry_run": False}) for v in ("false", "False", "NO", "0", "off")],
+        ({"SCHEMACHANGE_DRY_RUN": ""}, {}),
+        ({}, {}),
+        ({"SCHEMACHANGE_AUTOCOMMIT": "true "}, {"autocommit": False}),
+    ],
+)
+def test_env_dry_run_preserves_valid_values_and_other_booleans(env_vars, expected):
+    with mock.patch.dict(os.environ, env_vars, clear=True):
+        assert get_schemachange_config_from_env() == expected
 
 
 def test_load_yaml_config_nonexistent_file():
