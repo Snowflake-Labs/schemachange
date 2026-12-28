@@ -811,9 +811,9 @@ You can set session parameters in multiple places, and schemachange intelligentl
 |-------|--------|-------|
 | 🏠 Application | connections.toml | `"my_app"` |
 | 🌍 Environment | CLI session params | `"deployment"` |
-| 🎯 Run-specific | `--query-tag` | `"production"` |
 | 🔧 Tool | schemachange (auto) | `"schemachange 4.1.0"` |
-| **📊 Final** | **Snowflake sees** | **`"my_app;deployment;production;schemachange 4.1.0"`** |
+| 🎯 Run-specific | `--query-tag` | `"production"` |
+| **📊 Final** | **Snowflake sees** | **`"my_app;deployment;schemachange 4.1.0;production"`** |
 
 **Example:**
 
@@ -823,7 +823,7 @@ export SNOWFLAKE_SESSION_PARAMETERS='{"QUERY_TAG": "ci_pipeline"}'
 schemachange deploy -C prod --query-tag "release-v2.0"
 
 # Snowflake query history shows:
-# QUERY_TAG = "my_app;ci_pipeline;release-v2.0;schemachange 4.1.0"
+# QUERY_TAG = "my_app;ci_pipeline;schemachange 4.1.0;release-v2.0"
 ```
 
 This makes it easy to filter queries by application, environment, or specific deployment in Snowflake's query history!

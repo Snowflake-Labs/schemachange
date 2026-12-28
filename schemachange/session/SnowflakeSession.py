@@ -499,13 +499,19 @@ class SnowflakeSession:
         self.execute_snowflake_query("\n".join(reset_query), logger=logger)
 
     def _record_failure(self, script, checksum: str, execution_time: int, logger: structlog.BoundLogger) -> None:
-        """Record a failed script in change history without ever hiding the script's own error (#453).
+        """Record a failed script in change history without ever hiding the script's own error (#453, #489).
 
         A failed script can leave the session on a role that can't reach the change history table,
-        so the configured role/warehouse/database/schema is restored first. Either step can still fail
-        (e.g. the reset fails and the insert then runs on the script's role). Both are logged as
+        so the configured role/warehouse/database/schema is restored first. The query tag is reset too,
+        so the Failed row carries the same tag as a Success row. Any step can still fail
+        (e.g. the role reset fails and the insert then runs on the script's role). All are logged as
         warnings instead of raised, so the caller always raises the ScriptExecutionError.
         """
+        try:
+            self.reset_query_tag(logger=logger)
+        except Exception as e:
+            logger.warning("Could not reset query tag before recording failed script", error_message=str(e))
+
         try:
             self.reset_session(logger=logger)
         except Exception as e:
