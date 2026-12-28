@@ -33,6 +33,9 @@ All notable changes to this project will be documented in this file.
 ### Maintenance
 - Releases are now published to PyPI with Trusted Publishing (OIDC), and the files carry PEP 740 attestations, instead of a long-lived API token (#471, #472)
 - Documented how to keep literal `{{ }}` out of Jinja rendering with a `{% raw %}` block, for example in JavaScript UDFs (#483)
+- CI runs `master-pytest` on every push to `master` (#474)
+- Fixed a CI race where integration-test jobs saved the same setup-uv cache key (#475, #476)
+- A weekly workflow tests the newest dependency releases and opens an issue if they fail (#493)
 
 ## [4.4.0] - 2026-10-23
 ### Added
