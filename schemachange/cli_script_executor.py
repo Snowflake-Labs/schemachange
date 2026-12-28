@@ -91,11 +91,17 @@ class CLIStep:
         Raises:
             ValueError: If required fields are missing or invalid
         """
+        if not isinstance(data, dict):
+            raise ValueError("Step must be a YAML dictionary with 'cli' and 'command' keys")
+
         # Validate required fields
         if "cli" not in data:
             raise ValueError("Step is missing required field 'cli'")
         if "command" not in data:
             raise ValueError("Step is missing required field 'command'")
+        for field in ("cli", "command"):
+            if not isinstance(data[field], str):
+                raise ValueError(f"'{field}' must be a string")
 
         cli = data["cli"]
         # Resolve and validate the CLI tool
@@ -105,7 +111,10 @@ class CLIStep:
         args = data.get("args", [])
         if isinstance(args, str):
             args = [args]
-        args = tuple(str(arg) for arg in args)
+        try:
+            args = tuple(str(arg) for arg in args)
+        except TypeError as e:
+            raise ValueError("'args' must be a string or a list") from e
 
         # Parse working directory (relative to root_folder, resolved to absolute)
         working_dir = None
@@ -119,6 +128,8 @@ class CLIStep:
         # Parse environment variables
         env = None
         if "env" in data and data["env"]:
+            if not isinstance(data["env"], dict):
+                raise ValueError("'env' must be a dictionary of environment variables")
             env = {str(k): str(v) for k, v in data["env"].items()}
 
         return cls(
