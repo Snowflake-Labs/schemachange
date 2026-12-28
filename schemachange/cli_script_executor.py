@@ -375,14 +375,19 @@ def execute_cli_script(
 
     # Execute each step
     start_time = time.time()
-    for i, step in enumerate(steps):
-        execute_cli_step(
-            step=step,
-            step_index=i,
-            script=script,
-            dry_run=dry_run,
-            log=script_log,
-        )
+    try:
+        for i, step in enumerate(steps):
+            execute_cli_step(
+                step=step,
+                step_index=i,
+                script=script,
+                dry_run=dry_run,
+                log=script_log,
+            )
+    except CLIScriptExecutionError as e:
+        # Report the time spent before the failure so the Failed history row is not recorded as 0
+        e.execution_time = round(time.time() - start_time)
+        raise
 
     execution_time = round(time.time() - start_time)
 

@@ -1,0 +1,64 @@
+name: latest-deps-pytest
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Runs the unit tests against the newest release of every dependency the
+# version ranges allow (structlog has no upper bound), so a breaking upstream
+# release shows up here before users report it. No Snowflake secrets needed.
+on:
+  workflow_dispatch:
+
+  schedule:
+    # Mondays 06:00 UTC
+    - cron: '0 6 * * 1'
+
+
+jobs:
+  test-latest-deps:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ["ubuntu-latest"]
+        python-version: ["3.13"]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.3.0
+        with:
+          enable-cache: false
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install newest allowed dependencies
+        run: uv sync --all-extras --upgrade --python ${{ matrix.python-version }}
+      - name: Show resolved versions
+        run: uv pip list
+      - name: Test with pytest
+        run: uv run --no-sync pytest
+      - name: Open an issue when the scheduled run fails
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Weekly latest-dependencies test failed"
+          existing=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body "Failed again: $RUN_URL"
+          else
+            gh issue create --title "$title" --body "The unit tests failed against the newest dependency releases: $RUN_URL"
+          fi

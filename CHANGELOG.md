@@ -4,11 +4,35 @@ All notable changes to this project will be documented in this file.
 *The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).*
 
 ## [Unreleased]
+
+## [4.5.0] - 2026-12-28
 ### Added
-- `--checksum-changed-action` (`IGNORE`, `ERROR`, or `EXECUTE`) for changed, already-applied versioned scripts, configurable through CLI, environment, or YAML (#349). The default remains `IGNORE`; `ERROR` exits with code 1, including during dry-run. `EXECUTE` requires `--out-of-order` and warns at startup if it is omitted.
+- `--checksum-changed-action` (`IGNORE`, `ERROR`, `EXECUTE`) to control changed, already-applied versioned scripts. Default is `IGNORE`; `EXECUTE` requires `--out-of-order` (#349, #479 by [@joshcazalas](https://github.com/joshcazalas))
+- Support for `snowflake-connector-python` 5.x (#478 by [@afeld](https://github.com/afeld))
+- Document key-pair authentication with key content via SNOWFLAKE_PRIVATE_KEY (#252, #485)
+
+### Changed
+- Network errors under connector 5.x are reported as `DatabaseError` instead of `HttpError`. The exit code is still 3 (#478)
+- structlog no longer has an upper version bound (`structlog>=24.1.0`), so new structlog releases install without waiting for a schemachange update (#486 by [@itzzdev09](https://github.com/itzzdev09), #493)
+
+### Removed
+- Python 3.10 support. Python 3.10 reached end of life in October 2026; stay on 4.4.x if you cannot upgrade (#488)
 
 ### Fixed
-- Use the latest successful execution's checksum when a versioned script has multiple history entries, so a successful re-execution is not repeatedly flagged as drift.
+- Preserve the CLI script error and exit code 2 if writing the Failed history row also fails (#494 by [@greglum](https://github.com/greglum))
+- A failed CLI script's history row now records the seconds elapsed before the failure instead of 0 (#496)
+- Versioned scripts with multiple history entries no longer show as drifted after a successful re-execution (#479)
+- Restore the configured role before recording a failed script, so the Failed row is written (#453, #480)
+- Split SQL correctly when a string contains a backslash-escaped quote, such as `'Employer\'s'` (#473, #481)
+- Reset `QUERY_TAG` before recording a failed script, so the Failed row carries the base tag like a Success row (#489, #492)
+
+### Security
+- Raised the minimum `snowflake-connector-python` to 4.8.1 to exclude releases with known CVEs, including CVE-2026-15925 (#488)
+- Private key content set through `SNOWFLAKE_PRIVATE_KEY` or YAML `private-key` appeared in `--log-level DEBUG` output; it is now redacted (#484, #252)
+
+### Maintenance
+- Releases are now published to PyPI with Trusted Publishing (OIDC), and the files carry PEP 740 attestations, instead of a long-lived API token (#471, #472)
+- Documented how to keep literal `{{ }}` out of Jinja rendering with a `{% raw %}` block, for example in JavaScript UDFs (#483)
 
 ## [4.4.0] - 2026-10-23
 ### Added
@@ -28,8 +52,6 @@ All notable changes to this project will be documented in this file.
 
 ### Upgrade Notes
 - **R scripts with trailing comments:** If deployed under v4.3.x, stored checksums used post-transformation content. On the first deploy after upgrading, those scripts will re-apply once. Idempotent scripts are unaffected; review non-idempotent R scripts before upgrading.
-- **Snowflake Connector upgrade:** Support for `snowflake-connector-python` is now `>=4.0,<5.3`. Connector 4.0.0 rejects configuration files writable by group or others (`ConfigSourceError`) and may require permissions on shared runners to be corrected. Connector 5.1.0 has removed the `disable_console_login` and `oauth_disable_console_login` parameters in favor of warnings.
-- **Network error handling with connector v5:** Connector 5.x no longer raises `HttpError`. Network failures are now reported through the `DatabaseError` handler. The exit code is unchanged (3), but the error message is different.
 
 ### Maintenance
 - Added `--create-change-history-table` to all Quick Start examples and new "Staying Current" section (#439 by [@sfc-gh-swalia](https://github.com/sfc-gh-swalia))
