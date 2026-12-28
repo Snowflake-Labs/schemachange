@@ -353,6 +353,10 @@ def _parse_yaml_v2(raw_config: dict) -> dict[str, Any]:
     """
     import warnings
 
+    for key in ("dry-run", "dry_run"):
+        if key in raw_config and raw_config[key] is not False:
+            raise ValueError(f"Misplaced '{key}' at the root of a version 2 config. Move it under 'schemachange:'.")
+
     config = {}
 
     # Extract schemachange section
@@ -960,7 +964,10 @@ def get_schemachange_config_from_env() -> dict:
         value = os.getenv(env_var)
         if value:
             # Convert string to boolean
-            env_config[param_name] = value.lower() in ("true", "1", "yes", "on")
+            normalized = value.lower()
+            env_config[param_name] = normalized in ("true", "1", "yes", "on")
+            if param_name == "dry_run" and not env_config[param_name] and normalized not in ("false", "0", "no", "off"):
+                raise ValueError(f"Invalid value in {env_var}: {value!r}. Use true/false, 1/0, yes/no or on/off.")
 
     # JSON parameter (vars)
     vars_value = os.getenv("SCHEMACHANGE_VARS")
