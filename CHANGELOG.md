@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 ### Fixed
 - Secret variables that are not strings, such as `secret_pin: 1234` or a list, no longer stop schemachange with `config_vars did not parse correctly`; numbers, dates and list items are redacted in logs
+- Variables listed after a `secrets:` block are no longer treated as secrets and redacted in logs
 
 ## [4.5.0] - 2026-12-28
 ### Added

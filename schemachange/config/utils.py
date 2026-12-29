@@ -82,9 +82,7 @@ def get_config_secrets(
 
         for key, value in dictionary.items():
             if isinstance(value, dict):
-                if key == "secrets":
-                    child_of_secrets = True
-                extracted_secrets = extracted_secrets | inner_extract_dictionary_secrets(value, child_of_secrets)
+                extracted_secrets |= inner_extract_dictionary_secrets(value, child_of_secrets or key == "secrets")
             elif child_of_secrets or "SECRET" in key.upper():
                 if isinstance(value, list):
                     items = {str(index): item for index, item in enumerate(value)}

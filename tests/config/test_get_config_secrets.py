@@ -169,3 +169,9 @@ def test_secrets_in_lists_are_extracted():
     config_vars = {"secret_keys": ["key_1", 2], "secrets": {"nested": [["key_3"], {"id": "key_4"}]}}
 
     assert get_config_secrets(config_vars) == {"key_1", "2", "key_3", "key_4"}
+
+
+def test_keys_after_a_secrets_block_are_not_secrets():
+    config_vars = {"secrets": {"a": "x9"}, "db": "PROD", "retries": 1, "nested": {"schema": "PUBLIC"}}
+
+    assert get_config_secrets(config_vars) == {"x9"}
