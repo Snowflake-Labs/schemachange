@@ -200,6 +200,26 @@ END;"""
 class TestBeginTransactionNotBlocked:
     """BEGIN TRANSACTION/WORK must NOT be treated as block openers."""
 
+    def test_bare_begin(self):
+        sql = "BEGIN; INSERT INTO foo VALUES (1); COMMIT;"
+        assert split_sql_statements(sql) == ["BEGIN;", "INSERT INTO foo VALUES (1);", "COMMIT;"]
+
+    def test_named_transaction(self):
+        sql = "begin name load_rows; DELETE FROM foo; ROLLBACK;"
+        assert split_sql_statements(sql) == ["begin name load_rows;", "DELETE FROM foo;", "ROLLBACK;"]
+
+    def test_comments_after_begin(self):
+        sql = "BEGIN /* load */ -- transaction\n; SELECT 1; COMMIT;"
+        assert split_sql_statements(sql) == ["BEGIN /* load */ -- transaction\n;", "SELECT 1;", "COMMIT;"]
+
+    def test_comment_before_transaction_name(self):
+        sql = "BEGIN NAME /* load */ daily; SELECT 1; COMMIT;"
+        assert split_sql_statements(sql) == ["BEGIN NAME /* load */ daily;", "SELECT 1;", "COMMIT;"]
+
+    def test_block_assigning_to_name(self):
+        sql = "BEGIN name := 'foo'; RETURN name; END; SELECT 1;"
+        assert split_sql_statements(sql) == ["BEGIN name := 'foo'; RETURN name; END;", "SELECT 1;"]
+
     def test_begin_transaction(self):
         sql = """BEGIN TRANSACTION;
 INSERT INTO foo VALUES (1);

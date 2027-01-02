@@ -25,9 +25,7 @@ from collections.abc import Iterator
 #   LOOP  - LOOP BEGIN ... END; END LOOP; (unusual but valid)
 _BLOCK_OPENERS = frozenset({"AS", "DO", "THEN", "ELSE", "LOOP"})
 
-# BEGIN TRANSACTION / BEGIN WORK are standalone statements, not block openers.
-# Snowflake docs explicitly warn about this ambiguity.
-_BEGIN_TRANSACTION_RE = re.compile(r"\bBEGIN\s+(TRANSACTION|WORK)\b", re.IGNORECASE)
+_WHITESPACE_OR_COMMENT_RE = re.compile(r"\s+|--[^\n]*|/\*.*?\*/", re.DOTALL)
 
 # END followed by these keywords closes a compound structure, NOT a BEGIN block.
 # These should not decrement begin_depth.
@@ -235,20 +233,30 @@ def _is_declare_block_start(sql_text: str, declare_pos: int) -> bool:
     return upper_preceding in ("AS", "", ";")
 
 
+def _skip_whitespace_and_comments(text: str, pos: int) -> int:
+    while match := _WHITESPACE_OR_COMMENT_RE.match(text, pos):
+        pos = match.end()
+    return pos
+
+
 def _is_block_begin(sql_text: str, begin_pos: int, in_declare: bool) -> bool:
-    """Determine if a BEGIN at begin_pos is a block opener (not BEGIN TRANSACTION/WORK).
+    """Determine if a BEGIN at begin_pos is a block opener.
 
     A BEGIN is a block opener if:
-    1. It is NOT followed by TRANSACTION or WORK
+    1. It does not start a transaction
     2. One of:
        a. We're inside a DECLARE...BEGIN pattern (in_declare=True)
        b. It IS preceded by AS, THEN, ELSE, or LOOP
        c. It starts an anonymous block (first keyword in statement)
     """
-    # Check if it's BEGIN TRANSACTION or BEGIN WORK
-    after = sql_text[begin_pos : begin_pos + 30]
-    if _BEGIN_TRANSACTION_RE.match(after):
+    after = _skip_whitespace_and_comments(sql_text, begin_pos + len("BEGIN"))
+    keyword = _read_word(sql_text, after).upper()
+    if sql_text.startswith(";", after) or keyword in ("TRANSACTION", "WORK"):
         return False
+    if keyword == "NAME":
+        name_pos = _skip_whitespace_and_comments(sql_text, after + len("NAME"))
+        if not sql_text.startswith(":=", name_pos):
+            return False
 
     # If we're inside a DECLARE block, this BEGIN is definitely the block body
     if in_declare:
